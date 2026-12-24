@@ -48,6 +48,14 @@ _Avoid_: Routing, classification, assignment
 One AI model that independently judges which Workflow Definition a Ticket belongs to. Triage consults several and needs them to agree.
 _Avoid_: Triage agent, model, judge
 
+**Unmatched Reason**:
+How the Triage Providers failed to agree on an UNMATCHED Ticket, which tells the Intake Agent what to ask.
+- **SPLIT**: they selected different Workflow Definitions.
+- **ONE_SIDED**: at least one selected a Workflow Definition and the rest selected none; those that selected chose the same one.
+- **NONE**: none of them selected a Workflow Definition.
+
+_Avoid_: Conflict, disagreement type
+
 **Match Confidence**:
 How sure a Triage Provider is, from 0 to 1, that a Ticket belongs to a particular Workflow Definition.
 _Avoid_: Score, probability, certainty
