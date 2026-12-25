@@ -26,6 +26,7 @@ from app.models.orm import (
 )
 from app.models.triage import Candidate, MatchResult
 from app.repositories.workflow_definition_repository import DefinitionWithVersion
+from app.services.ticket_service import clarify_ticket
 from app.services.triage_service import (
     Claim,
     ProviderScores,
@@ -614,3 +615,21 @@ def test_explain_unmatched_hides_disabled_definitions(client: TestClient, sessio
 
     # Still a split: the reason describes what happened.
     assert explain(session, claim.ticket_id) == ("SPLIT", ["laptop"])
+
+
+def test_explain_unmatched_uses_the_latest_attempt(client: TestClient, session: Session) -> None:
+    claim = claim_with_definitions(client, session, "laptop", "software")
+    split = [
+        scores_for("anthropic", claim, {"laptop": "0.95"}),
+        scores_for("gemini", claim, {"software": "0.95"}),
+    ]
+    finish(session, claim, split)
+    clarify_ticket(session, claim.ticket_id, "Install an editor")
+    second = claim_ticket(session, claim.ticket_id)
+    one_sided = [
+        scores_for("anthropic", second, {}),
+        scores_for("gemini", second, {"software": "0.95"}),
+    ]
+    finish(session, second, one_sided)
+
+    assert explain(session, claim.ticket_id) == ("ONE_SIDED", ["software"])

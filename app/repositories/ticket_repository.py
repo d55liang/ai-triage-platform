@@ -88,6 +88,27 @@ def modify_ticket_status(
     return ticket
 
 
+def modify_ticket_clarified(
+    session: Session, ticket_id: UUID, request: str, max_attempts: int
+) -> Ticket:
+    """Replaces an UNMATCHED Ticket's request and queues it, unless its attempts are used up."""
+    ticket = session.scalars(
+        update(Ticket)
+        .where(
+            Ticket.ticket_id == ticket_id,
+            Ticket.status == TicketStatus.UNMATCHED,
+            Ticket.triage_attempts < max_attempts,
+        )
+        .values(request=request, status=TicketStatus.QUEUED)
+        .returning(Ticket)
+    ).one_or_none()
+    if ticket is None:
+        # As in modify_ticket_status: KeyError if it's missing, otherwise its state is the problem.
+        fetch_ticket(session, ticket_id)
+        raise ValueError(ticket_id)
+    return ticket
+
+
 def modify_ticket_claim(session: Session, ticket_id: UUID, lease: timedelta) -> datetime | None:
     """Claims a QUEUED Ticket, or a TRIAGING one whose lease has expired; returns the new claimed_at.
 
