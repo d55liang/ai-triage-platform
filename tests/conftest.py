@@ -19,8 +19,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.database import Transaction, engine, get_session
+from app.dependencies import get_anthropic_client, get_transaction
 from app.main import app
 from app.queue import TRIAGE_DLQ_URL, TRIAGE_QUEUE_URL, sqs_client
+from tests.fakes import FakeAnthropicClient
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -53,39 +55,41 @@ def session() -> Iterator[Session]:
 
 
 @pytest.fixture
-def client(session: Session) -> Iterator[TestClient]:
-    """API client whose writes are all undone: nothing below this session ever commits."""
+def transaction(session: Session) -> Transaction:
+    """Stands in for SessionLocal.begin: a savepoint on the test session, so every commit made by a
+    request, a Turn or a worker is undone with the test."""
 
-    def override_get_session() -> Iterator[Session]:
-        # A savepoint stands in for the real commit: it flushes on success and
-        # rolls back only this request on failure.
+    @contextmanager
+    def savepoint() -> Iterator[Session]:
+        # It flushes on success and rolls back only this transaction on failure.
         try:
             with session.begin_nested():
                 yield session
         except Exception:
             # A rolled-back savepoint can leave objects that UPDATE ... RETURNING refreshed in the
-            # identity map; a real request would start with a fresh session and never see them.
-            session.expire_all()
-            raise
-
-    app.dependency_overrides[get_session] = override_get_session
-    yield TestClient(app)
-    app.dependency_overrides.clear()
-
-
-@pytest.fixture
-def transaction(session: Session) -> Transaction:
-    """Stands in for SessionLocal.begin in worker tests: a savepoint on the test session, so each of
-    the worker's commits is undone with the test."""
-
-    @contextmanager
-    def savepoint() -> Iterator[Session]:
-        try:
-            with session.begin_nested():
-                yield session
-        except Exception:
-            # As in the client override: drop values a rolled-back UPDATE ... RETURNING refreshed.
+            # identity map; a real transaction would start with a fresh session and never see them.
             session.expire_all()
             raise
 
     return savepoint
+
+
+@pytest.fixture
+def anthropic_client() -> FakeAnthropicClient:
+    """The model behind `client`. A test sets its script; without one, every Turn fails."""
+    return FakeAnthropicClient([])
+
+
+@pytest.fixture
+def client(transaction: Transaction, anthropic_client: FakeAnthropicClient) -> Iterator[TestClient]:
+    """API client whose writes are all undone, and which never reaches the Anthropic API."""
+
+    def override_get_session() -> Iterator[Session]:
+        with transaction() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_transaction] = lambda: transaction
+    app.dependency_overrides[get_anthropic_client] = lambda: anthropic_client
+    yield TestClient(app)
+    app.dependency_overrides.clear()

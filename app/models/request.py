@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.models.enums import RequiredInputType
 
@@ -10,6 +10,15 @@ from app.models.enums import RequiredInputType
 class CreateConversationRequest(BaseModel):
     user_id: Annotated[
         str, Field(min_length=1, description="ID of the User who owns the conversation")
+    ]
+
+
+class CreateMessageRequest(BaseModel):
+    content: Annotated[
+        str,
+        # Stripped first, so a blank Message is rejected too: the model API refuses blank text.
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
+        Field(description="What the User says"),
     ]
 
 
