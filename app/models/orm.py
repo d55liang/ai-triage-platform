@@ -20,7 +20,53 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
-from app.models.enums import OutboxEventType, TicketStatus, WorkflowRunStatus
+from app.models.enums import MessageAuthor, OutboxEventType, TicketStatus, WorkflowRunStatus
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[str]
+    # When the Turn in progress started: its lease and fencing token. NULL means no Turn is running.
+    turn_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Message(Base):
+    __tablename__ = "messages"
+    __table_args__ = (
+        # Serves the foreign key, and pages of one Conversation in (created_at, message_id) order.
+        Index(
+            "ix_messages_conversation_id_created_at_message_id",
+            "conversation_id",
+            "created_at",
+            "message_id",
+        ),
+    )
+
+    message_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.conversation_id", ondelete="RESTRICT")
+    )
+    author: Mapped[MessageAuthor] = mapped_column(
+        Enum(
+            MessageAuthor,
+            name="message_author",
+            native_enum=False,
+            create_constraint=True,
+            length=20,
+        )
+    )
+    content: Mapped[str] = mapped_column(Text)
+    # Set on agent-initiated replies, so a redelivered event can't be answered twice. No foreign
+    # key: published outbox rows are pruned on their own schedule.
+    outbox_event_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
+    # clock_timestamp(), not now(): now() is the transaction's start, so Messages saved in one
+    # transaction would tie and sort by their random IDs.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
 
 
 class Ticket(Base):
