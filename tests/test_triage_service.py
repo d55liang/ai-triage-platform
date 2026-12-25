@@ -37,9 +37,8 @@ from app.services.triage_service import (
     score_ticket,
 )
 from tests.fakes import FakeProvider
-from tests.helpers import create_conversation
+from tests.helpers import REQUEST, create_conversation, create_ticket
 
-REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -48,15 +47,6 @@ WORKFLOW_DEFINITION = {
     "required_inputs": [],
     "sample_requests": ["My laptop died, I need a new one"],
 }
-
-
-def create_ticket(client: TestClient) -> UUID:
-    response = client.post(
-        "/api/tickets",
-        json={"conversation_id": create_conversation(client), "request": REQUEST},
-    )
-    assert response.status_code == 201
-    return UUID(response.json()["ticket_id"])
 
 
 def create_definition(client: TestClient, name: str) -> UUID:
@@ -83,7 +73,7 @@ def expire_claim(session: Session, claim: Claim) -> Claim:
 
 
 def test_claim_queued_ticket(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
 
     claim = claim_ticket(session, ticket_id)
 
@@ -98,7 +88,7 @@ def test_claim_includes_only_enabled_definitions(client: TestClient, session: Se
     enabled_id = create_definition(client, "Laptop Request")
     disabled_id = create_definition(client, "Monitor Request")
     assert client.post(f"/api/workflow-definitions/{disabled_id}/disable").status_code == 200
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
 
     claim = claim_ticket(session, ticket_id)
 
@@ -111,7 +101,7 @@ def test_claim_lists_candidates_by_name(client: TestClient, session: Session) ->
     # Created out of order, so insertion order alone can't pass the test.
     for name in ["Monitor Request", "Keyboard Request", "Laptop Request"]:
         create_definition(client, name)
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
 
     claim = claim_ticket(session, ticket_id)
 
@@ -120,7 +110,7 @@ def test_claim_lists_candidates_by_name(client: TestClient, session: Session) ->
 
 
 def test_claim_is_given_once(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     claim_ticket(session, ticket_id)
 
     # A duplicate delivery of the same message.
@@ -128,7 +118,7 @@ def test_claim_is_given_once(client: TestClient, session: Session) -> None:
 
 
 def test_claim_cancelled_ticket(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     assert client.post(f"/api/tickets/{ticket_id}/cancel").status_code == 200
 
     assert claim_ticket(session, ticket_id) is None
@@ -140,7 +130,7 @@ def test_claim_unknown_ticket(session: Session) -> None:
 
 
 def test_claim_takes_over_expired_lease(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     stale = expire_claim(session, claim_ticket(session, ticket_id))
 
     claim = claim_ticket(session, ticket_id)
@@ -151,7 +141,7 @@ def test_claim_takes_over_expired_lease(client: TestClient, session: Session) ->
 
 
 def test_release_returns_ticket_to_queued(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     claim = claim_ticket(session, ticket_id)
 
     release_claim(session, claim)
@@ -161,7 +151,7 @@ def test_release_returns_ticket_to_queued(client: TestClient, session: Session) 
 
 
 def test_release_after_takeover_leaves_new_owner(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     stale = expire_claim(session, claim_ticket(session, ticket_id))
     claim_ticket(session, ticket_id)
 
@@ -172,7 +162,7 @@ def test_release_after_takeover_leaves_new_owner(client: TestClient, session: Se
 
 
 def test_release_after_cancel_does_nothing(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     claim = claim_ticket(session, ticket_id)
     assert client.post(f"/api/tickets/{ticket_id}/cancel").status_code == 200
 
@@ -319,7 +309,7 @@ def test_score_without_providers_is_rejected() -> None:
 def claim_with_definitions(client: TestClient, session: Session, *names: str) -> Claim:
     for name in names:
         create_definition(client, name)
-    claim = claim_ticket(session, create_ticket(client))
+    claim = claim_ticket(session, create_ticket(session, create_conversation(client)))
     assert claim is not None
     return claim
 

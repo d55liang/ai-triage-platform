@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.models.enums import TicketStatus
 from app.models.orm import Ticket
 
-ALLOWED_COLUMNS = ["request"]
 RUN_FOREIGN_KEY = "fk_workflow_runs_ticket_id_tickets"
 
 
@@ -53,16 +52,6 @@ def remove_ticket(session: Session, ticket_id: UUID) -> Ticket:
         if e.orig.diag.constraint_name != RUN_FOREIGN_KEY:
             raise
         raise ValueError(ticket_id) from e
-    return ticket
-
-
-def modify_ticket(session: Session, ticket_id: UUID, params: dict) -> Ticket:
-    ticket = session.get(Ticket, ticket_id)
-    if ticket is None:
-        raise KeyError(ticket_id)
-    columns = [column for column in params if column in ALLOWED_COLUMNS]
-    for column in columns:
-        setattr(ticket, column, params[column])
     return ticket
 
 

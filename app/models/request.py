@@ -1,6 +1,5 @@
 from decimal import Decimal
 from typing import Annotated
-from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -20,15 +19,6 @@ class CreateMessageRequest(BaseModel):
         StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
         Field(description="What the User says"),
     ]
-
-
-class CreateTicketRequest(BaseModel):
-    conversation_id: Annotated[UUID, Field(description="Conversation the ticket belongs to")]
-    request: Annotated[str, Field(description="One request, as a standalone statement")]
-
-
-class UpdateTicketRequest(BaseModel):
-    request: Annotated[str, Field(description="One request, as a standalone statement")] = None
 
 
 class StepRequest(BaseModel):

@@ -4,12 +4,10 @@ from sqlalchemy.orm import Session
 
 from app.models.enums import OutboxEventType, TicketStatus, WorkflowRunStatus
 from app.models.orm import Ticket
-from app.repositories.conversation_repository import fetch_conversation
 from app.repositories.outbox_repository import save_outbox_event
 from app.repositories.ticket_repository import (
     fetch_all_tickets,
     fetch_ticket,
-    modify_ticket,
     modify_ticket_clarified,
     modify_ticket_status,
     remove_ticket,
@@ -52,8 +50,6 @@ def _save_queued_event(session: Session, ticket_id: UUID) -> None:
 
 
 def create_ticket(session: Session, conversation_id: UUID, request: str) -> Ticket:
-    # Raises KeyError for an unknown Conversation, instead of failing on the foreign key.
-    fetch_conversation(session, conversation_id)
     ticket_id = uuid4()
     ticket = {
         "ticket_id": ticket_id,
@@ -76,10 +72,6 @@ def get_ticket(session: Session, ticket_id: UUID) -> Ticket:
 
 def delete_ticket(session: Session, ticket_id: UUID) -> Ticket:
     return remove_ticket(session, ticket_id)
-
-
-def update_ticket(session: Session, ticket_id: UUID, params: dict) -> Ticket:
-    return modify_ticket(session, ticket_id, params)
 
 
 def clarify_ticket(session: Session, ticket_id: UUID, request: str) -> Ticket:

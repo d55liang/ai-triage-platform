@@ -17,9 +17,8 @@ from app.models.orm import Ticket, WorkflowRun
 from app.models.triage import MatchResult
 from app.services.triage_service import ProviderScores, claim_ticket, finish_triage
 from app.workers.dlq import handle_dead_letter
-from tests.helpers import create_conversation
+from tests.helpers import create_conversation, create_ticket
 
-REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -30,16 +29,11 @@ WORKFLOW_DEFINITION = {
 }
 
 
-def create_ticket(client: TestClient) -> UUID:
+def create_matchable_ticket(client: TestClient, session: Session) -> UUID:
     """A QUEUED Ticket, with one enabled Workflow Definition it could match."""
     response = client.post("/api/workflow-definitions", json=WORKFLOW_DEFINITION)
     assert response.status_code == 201
-    response = client.post(
-        "/api/tickets",
-        json={"conversation_id": create_conversation(client), "request": REQUEST},
-    )
-    assert response.status_code == 201
-    return UUID(response.json()["ticket_id"])
+    return create_ticket(session, create_conversation(client))
 
 
 def dead_letter(ticket_id: UUID) -> str:
@@ -61,7 +55,7 @@ def test_queued_ticket_is_failed(
     client: TestClient, session: Session, transaction: Transaction
 ) -> None:
     # Every attempt failed and released its claim.
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
 
     handle_dead_letter(dead_letter(ticket_id), transaction)
 
@@ -72,7 +66,7 @@ def test_triaging_ticket_is_failed(
     client: TestClient, session: Session, transaction: Transaction
 ) -> None:
     # A worker crashed on the last receive, so its claim was never released.
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     assert claim_ticket(session, ticket_id) is not None
 
     handle_dead_letter(dead_letter(ticket_id), transaction)
@@ -83,7 +77,7 @@ def test_triaging_ticket_is_failed(
 def test_slow_worker_cannot_finish_failed_ticket(
     client: TestClient, session: Session, transaction: Transaction
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     claim = claim_ticket(session, ticket_id)
     assert claim is not None
     handle_dead_letter(dead_letter(ticket_id), transaction)
@@ -113,7 +107,7 @@ def test_slow_worker_cannot_finish_failed_ticket(
 def test_ticket_that_moved_on_is_left_alone(
     client: TestClient, session: Session, transaction: Transaction, status: TicketStatus
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     session.execute(update(Ticket).where(Ticket.ticket_id == ticket_id).values(status=status))
 
     handle_dead_letter(dead_letter(ticket_id), transaction)

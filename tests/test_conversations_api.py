@@ -1,16 +1,19 @@
-"""Conversation API tests. No endpoint writes Messages yet, so tests save them directly."""
+"""Conversation API tests. Only a Turn writes Messages (test_intake_api.py), so these save them
+directly."""
 
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
+from app.database import SessionLocal
+from app.main import app
 from app.models.enums import MessageAuthor
-from app.models.orm import Message
+from app.models.orm import Conversation, Message
 from app.repositories.message_repository import save_message
-from tests.helpers import create_conversation
+from tests.helpers import create_conversation, create_ticket
 
 
 def add_messages(session: Session, conversation_id: str, *contents: str) -> list[str]:
@@ -62,21 +65,17 @@ def test_get_conversation_without_tickets(client: TestClient) -> None:
     assert response.json() == {**created, "tickets": []}
 
 
-def test_get_conversation_returns_only_its_tickets(client: TestClient) -> None:
+def test_get_conversation_returns_only_its_tickets(client: TestClient, session: Session) -> None:
     mine, other = create_conversation(client), create_conversation(client)
-    tickets = [
-        client.post(
-            "/api/tickets", json={"conversation_id": conversation_id, "request": "Order a laptop"}
-        ).json()
-        for conversation_id in (mine, mine, other)
-    ]
+    expected = {str(create_ticket(session, mine, request)): request for request in ("One", "Two")}
+    create_ticket(session, other)
 
     response = client.get(f"/api/conversations/{mine}")
 
     assert response.status_code == 200
-    # Compared by ID: created_at is the same for every Ticket in a test's transaction.
-    returned = {ticket["ticket_id"]: ticket for ticket in response.json()["tickets"]}
-    assert returned == {ticket["ticket_id"]: ticket for ticket in tickets[:2]}
+    tickets = response.json()["tickets"]
+    assert {ticket["ticket_id"]: ticket["request"] for ticket in tickets} == expected
+    assert {ticket["conversation_id"] for ticket in tickets} == {mine}
 
 
 def test_list_messages_empty(client: TestClient) -> None:
@@ -162,3 +161,17 @@ def test_list_messages_rejects_bad_params(client: TestClient, params: dict) -> N
 def test_unknown_or_malformed_conversation(client: TestClient, path: str) -> None:
     assert client.get(f"/api/conversations/{uuid4()}{path}").status_code == 404
     assert client.get(f"/api/conversations/123abc{path}").status_code == 422
+
+
+def test_create_conversation_commits() -> None:
+    """Uses the real get_session, so the row persists and must be removed here."""
+    conversation_id = UUID(create_conversation(TestClient(app)))
+
+    try:
+        with SessionLocal() as session:
+            assert session.get(Conversation, conversation_id) is not None
+    finally:
+        with SessionLocal.begin() as session:
+            session.execute(
+                delete(Conversation).where(Conversation.conversation_id == conversation_id)
+            )
