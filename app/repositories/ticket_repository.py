@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.enums import TicketStatus
 from app.models.orm import Ticket
 
-ALLOWED_COLUMNS = ["message"]
+ALLOWED_COLUMNS = ["request"]
 RUN_FOREIGN_KEY = "fk_workflow_runs_ticket_id_tickets"
 
 
@@ -22,6 +22,15 @@ def save_ticket(session: Session, ticket: dict) -> Ticket:
 def fetch_all_tickets(session: Session) -> list[Ticket]:
     tickets = session.scalars(select(Ticket).order_by(Ticket.created_at)).all()
     return list(tickets)
+
+
+def fetch_tickets_by_conversation(session: Session, conversation_id: UUID) -> list[Ticket]:
+    statement = (
+        select(Ticket)
+        .where(Ticket.conversation_id == conversation_id)
+        .order_by(Ticket.created_at, Ticket.ticket_id)
+    )
+    return list(session.scalars(statement).all())
 
 
 def fetch_ticket(session: Session, ticket_id: UUID) -> Ticket:

@@ -60,7 +60,7 @@ def claim_ticket(session: Session, ticket_id: UUID) -> Claim | None:
         return None
     ticket = fetch_ticket(session, ticket_id)
     candidates = fetch_enabled_workflow_definitions(session)
-    return Claim(ticket_id, claimed_at, ticket.message, candidates)
+    return Claim(ticket_id, claimed_at, ticket.request, candidates)
 
 
 def release_claim(session: Session, claim: Claim) -> None:

@@ -53,13 +53,30 @@ def test_user_can_have_several_conversations(client: TestClient) -> None:
     assert create_conversation(client) != create_conversation(client)
 
 
-def test_get_conversation(client: TestClient) -> None:
+def test_get_conversation_without_tickets(client: TestClient) -> None:
     created = client.post("/api/conversations", json={"user_id": "user-1"}).json()
 
     response = client.get(f"/api/conversations/{created['conversation_id']}")
 
     assert response.status_code == 200
-    assert response.json() == created
+    assert response.json() == {**created, "tickets": []}
+
+
+def test_get_conversation_returns_only_its_tickets(client: TestClient) -> None:
+    mine, other = create_conversation(client), create_conversation(client)
+    tickets = [
+        client.post(
+            "/api/tickets", json={"conversation_id": conversation_id, "request": "Order a laptop"}
+        ).json()
+        for conversation_id in (mine, mine, other)
+    ]
+
+    response = client.get(f"/api/conversations/{mine}")
+
+    assert response.status_code == 200
+    # Compared by ID: created_at is the same for every Ticket in a test's transaction.
+    returned = {ticket["ticket_id"]: ticket for ticket in response.json()["tickets"]}
+    assert returned == {ticket["ticket_id"]: ticket for ticket in tickets[:2]}
 
 
 def test_list_messages_empty(client: TestClient) -> None:

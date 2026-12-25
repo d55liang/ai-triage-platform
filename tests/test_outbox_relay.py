@@ -9,11 +9,20 @@ from app.models.enums import OutboxEventType
 from app.models.orm import OutboxEvent
 from app.queue import TRIAGE_QUEUE_URL, sqs_client
 from app.services.outbox_service import publish_pending_events
+from tests.helpers import create_conversation
 
-TICKET = {"user_id": "user-1", "message": "My laptop died, I need a new one"}
-
+REQUEST = "Replace a dead laptop"
 
 pytestmark = pytest.mark.usefixtures("empty_queues")
+
+
+def create_ticket(client: TestClient) -> str:
+    response = client.post(
+        "/api/tickets",
+        json={"conversation_id": create_conversation(client), "request": REQUEST},
+    )
+    assert response.status_code == 201
+    return response.json()["ticket_id"]
 
 
 def receive_bodies() -> list[dict]:
@@ -30,7 +39,7 @@ def get_event(session: Session, ticket_id: str) -> OutboxEvent:
 
 
 def test_publish_sends_queued_ticket_event(client: TestClient, session: Session) -> None:
-    ticket_id = client.post("/api/tickets", json=TICKET).json()["ticket_id"]
+    ticket_id = create_ticket(client)
     event = get_event(session, ticket_id)
 
     assert publish_pending_events(session) == 1
@@ -46,7 +55,7 @@ def test_publish_sends_queued_ticket_event(client: TestClient, session: Session)
 
 
 def test_published_event_is_not_sent_again(client: TestClient, session: Session) -> None:
-    client.post("/api/tickets", json=TICKET)
+    create_ticket(client)
     publish_pending_events(session)
     receive_bodies()
 
@@ -56,7 +65,7 @@ def test_published_event_is_not_sent_again(client: TestClient, session: Session)
 
 def test_publish_sends_at_most_one_batch(client: TestClient, session: Session) -> None:
     for _ in range(11):
-        client.post("/api/tickets", json=TICKET)
+        create_ticket(client)
 
     assert publish_pending_events(session) == 10
     assert publish_pending_events(session) == 1

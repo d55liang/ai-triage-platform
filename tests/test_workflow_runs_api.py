@@ -13,8 +13,9 @@ from app.models.enums import TicketStatus, WorkflowRunStatus
 from app.models.orm import Ticket, WorkflowRun
 from app.services.triage_service import claim_ticket
 from app.services.workflow_run_service import create_workflow_run
+from tests.helpers import create_conversation
 
-TICKET = {"user_id": "user-1", "message": "My laptop died, I need a new one"}
+REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -26,7 +27,10 @@ WORKFLOW_DEFINITION = {
 
 
 def create_triaging_ticket(client: TestClient, session: Session) -> UUID:
-    response = client.post("/api/tickets", json=TICKET)
+    response = client.post(
+        "/api/tickets",
+        json={"conversation_id": create_conversation(client), "request": REQUEST},
+    )
     assert response.status_code == 201
     ticket_id = UUID(response.json()["ticket_id"])
     # A real claim, so the Ticket has the claimed_at a Triage worker would hold.

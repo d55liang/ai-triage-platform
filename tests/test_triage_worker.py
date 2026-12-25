@@ -20,8 +20,9 @@ from app.models.orm import Ticket, TriageResult, WorkflowRun
 from app.services.triage_service import claim_ticket
 from app.workers.triage import handle_message
 from tests.fakes import FakeProvider
+from tests.helpers import create_conversation
 
-TICKET = {"user_id": "user-1", "message": "My laptop died, I need a new one"}
+REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -42,7 +43,10 @@ def create_ticket(client: TestClient) -> UUID:
     """A QUEUED Ticket, with one enabled Workflow Definition to score against."""
     response = client.post("/api/workflow-definitions", json=WORKFLOW_DEFINITION)
     assert response.status_code == 201
-    response = client.post("/api/tickets", json=TICKET)
+    response = client.post(
+        "/api/tickets",
+        json={"conversation_id": create_conversation(client), "request": REQUEST},
+    )
     assert response.status_code == 201
     return UUID(response.json()["ticket_id"])
 

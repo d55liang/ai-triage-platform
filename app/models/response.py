@@ -12,8 +12,8 @@ class TicketItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     ticket_id: Annotated[UUID, Field(description="Main ID of the ticket")]
-    user_id: Annotated[str, Field(description="ID of the creator of the ticket")]
-    message: Annotated[str, Field(description="Message from the creator of the ticket")]
+    conversation_id: Annotated[UUID, Field(description="Conversation the ticket belongs to")]
+    request: Annotated[str, Field(description="One request, as a standalone statement")]
     status: Annotated[TicketStatus, Field(description="Status of the ticket")]
     created_at: Annotated[datetime, Field(description="Creation time of the ticket")]
 
@@ -28,6 +28,12 @@ class ConversationItem(BaseModel):
     conversation_id: Annotated[UUID, Field(description="Main ID of the conversation")]
     user_id: Annotated[str, Field(description="ID of the User who owns the conversation")]
     created_at: Annotated[datetime, Field(description="Creation time of the conversation")]
+
+
+class ConversationWithTicketsItem(ConversationItem):
+    tickets: Annotated[
+        list[TicketItem], Field(description="Tickets drawn from the conversation, oldest first")
+    ]
 
 
 class MessageItem(BaseModel):

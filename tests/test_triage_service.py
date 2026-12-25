@@ -35,8 +35,9 @@ from app.services.triage_service import (
     score_ticket,
 )
 from tests.fakes import FakeProvider
+from tests.helpers import create_conversation
 
-TICKET = {"user_id": "user-1", "message": "My laptop died, I need a new one"}
+REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -48,7 +49,10 @@ WORKFLOW_DEFINITION = {
 
 
 def create_ticket(client: TestClient) -> UUID:
-    response = client.post("/api/tickets", json=TICKET)
+    response = client.post(
+        "/api/tickets",
+        json={"conversation_id": create_conversation(client), "request": REQUEST},
+    )
     assert response.status_code == 201
     return UUID(response.json()["ticket_id"])
 
@@ -84,7 +88,7 @@ def test_claim_queued_ticket(client: TestClient, session: Session) -> None:
     assert claim is not None
     assert claim.ticket_id == ticket_id
     assert claim.claimed_at is not None
-    assert claim.request == TICKET["message"]
+    assert claim.request == REQUEST
     assert get_ticket_status(client, ticket_id) == TicketStatus.TRIAGING
 
 
@@ -198,7 +202,7 @@ def score(
     candidates: list[DefinitionWithVersion],
     timeout: timedelta = timedelta(seconds=1),
 ) -> list[ProviderScores]:
-    return asyncio.run(score_ticket(providers, TICKET["message"], candidates, timeout))
+    return asyncio.run(score_ticket(providers, REQUEST, candidates, timeout))
 
 
 def test_providers_see_candidates_without_thresholds() -> None:
@@ -209,7 +213,7 @@ def test_providers_see_candidates_without_thresholds() -> None:
 
     assert provider.calls == [
         (
-            TICKET["message"],
+            REQUEST,
             [
                 Candidate(
                     version_id=version.version_id,
@@ -232,7 +236,7 @@ def test_providers_run_concurrently() -> None:
             FakeProvider("gemini", barrier=barrier),
         ]
         return await score_ticket(
-            providers, TICKET["message"], [make_candidate("laptop")], timedelta(seconds=1)
+            providers, REQUEST, [make_candidate("laptop")], timedelta(seconds=1)
         )
 
     results = asyncio.run(run())

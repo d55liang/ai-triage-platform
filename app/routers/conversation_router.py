@@ -8,7 +8,9 @@ from app.models.orm import Conversation, Message
 from app.models.request import CreateConversationRequest
 from app.models.response import (
     ConversationItem,
+    ConversationWithTicketsItem,
     MessagesResponse,
+    TicketItem,
 )
 from app.services.conversation_service import create_conversation, get_conversation, get_messages
 
@@ -22,14 +24,22 @@ def create_conversation_api(
     return create_conversation(session, user_id=request.user_id)
 
 
-@conversation_router.get("/{conversation_id}", response_model=ConversationItem, status_code=200)
-def get_conversation_api(conversation_id: UUID, session: SessionDep) -> Conversation:
+@conversation_router.get(
+    "/{conversation_id}", response_model=ConversationWithTicketsItem, status_code=200
+)
+def get_conversation_api(conversation_id: UUID, session: SessionDep) -> ConversationWithTicketsItem:
     try:
-        return get_conversation(session, conversation_id)
+        conversation, tickets = get_conversation(session, conversation_id)
     except KeyError as e:
         raise HTTPException(
             status_code=404, detail=f"Conversation {conversation_id} not found."
         ) from e
+    return ConversationWithTicketsItem(
+        conversation_id=conversation.conversation_id,
+        user_id=conversation.user_id,
+        created_at=conversation.created_at,
+        tickets=[TicketItem.model_validate(ticket) for ticket in tickets],
+    )
 
 
 @conversation_router.get(

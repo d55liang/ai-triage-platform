@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.models.enums import OutboxEventType, TicketStatus, WorkflowRunStatus
 from app.models.orm import Ticket
+from app.repositories.conversation_repository import fetch_conversation
 from app.repositories.outbox_repository import save_outbox_event
 from app.repositories.ticket_repository import (
     fetch_all_tickets,
@@ -37,12 +38,14 @@ CANCELLABLE_RUN_STATUSES = [
 ]
 
 
-def create_ticket(session: Session, user_id: str, message: str) -> Ticket:
+def create_ticket(session: Session, conversation_id: UUID, request: str) -> Ticket:
+    # Raises KeyError for an unknown Conversation, instead of failing on the foreign key.
+    fetch_conversation(session, conversation_id)
     ticket_id = uuid4()
     ticket = {
         "ticket_id": ticket_id,
-        "user_id": user_id,
-        "message": message,
+        "conversation_id": conversation_id,
+        "request": request,
         "status": TicketStatus.QUEUED,
     }
     row = save_ticket(session, ticket)

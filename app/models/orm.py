@@ -73,8 +73,11 @@ class Ticket(Base):
     __tablename__ = "tickets"
 
     ticket_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    user_id: Mapped[str]
-    message: Mapped[str] = mapped_column(Text)
+    # The owner is the Conversation's user_id; a copy here could only drift.
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.conversation_id", ondelete="RESTRICT"), index=True
+    )
+    request: Mapped[str] = mapped_column(Text)
     status: Mapped[TicketStatus] = mapped_column(
         Enum(
             TicketStatus, name="ticket_status", native_enum=False, create_constraint=True, length=20
