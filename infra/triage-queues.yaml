@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  Triage queues for the AI Triage Platform, mirroring elasticmq.conf, and the IAM policy the app
-  needs to use them.
+  Triage and intake event queues for the AI Triage Platform, mirroring elasticmq.conf, and the IAM
+  policy the app needs to use them.
 
 Parameters:
   AppUserName:
@@ -40,10 +40,38 @@ Resources:
         deadLetterTargetArn: !GetAtt TriageDeadLetterQueue.Arn
         maxReceiveCount: 3
 
+  # No consumer: a lost event costs the User only a proactive question. Kept for inspection.
+  IntakeEventsDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: intake-events-dlq
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      # An ARN built with !Sub, as for the triage DLQ.
+      RedriveAllowPolicy:
+        redrivePermission: byQueue
+        sourceQueueArns:
+          - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:intake-events
+
+  IntakeEventsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: intake-events
+      # Longer than 25 s waiting for the Turn lease plus about 100 s of Turn, so a redelivery can't
+      # start while the first delivery's Turn is running.
+      VisibilityTimeout: 150
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt IntakeEventsDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
   TriageQueuePolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
       ManagedPolicyName: ai-triage-sqs
+      # Don't edit, though it now covers the intake queues too: a new description means replacing
+      # the policy, which CloudFormation refuses for a fixed name.
       Description: Send, receive and delete on the triage queues; nothing else.
       Users:
         - !Ref AppUserName
@@ -51,10 +79,12 @@ Resources:
         Version: "2012-10-17"
         Statement:
           # The relay. SendMessage also covers SendMessageBatch.
-          - Sid: PublishTriage
+          - Sid: PublishEvents
             Effect: Allow
             Action: sqs:SendMessage
-            Resource: !GetAtt TriageQueue.Arn
+            Resource:
+              - !GetAtt TriageQueue.Arn
+              - !GetAtt IntakeEventsQueue.Arn
           # The triage worker and the DLQ consumer.
           - Sid: ConsumeTriage
             Effect: Allow
@@ -64,8 +94,15 @@ Resources:
             Resource:
               - !GetAtt TriageQueue.Arn
               - !GetAtt TriageDeadLetterQueue.Arn
+          # The intake worker. Not its DLQ, which nothing consumes.
+          - Sid: ConsumeIntakeEvents
+            Effect: Allow
+            Action:
+              - sqs:ReceiveMessage
+              - sqs:DeleteMessage
+            Resource: !GetAtt IntakeEventsQueue.Arn
           # The AWS test, read-only: finds the queues by name and checks their settings.
-          - Sid: InspectTriage
+          - Sid: InspectQueues
             Effect: Allow
             Action:
               - sqs:GetQueueUrl
@@ -73,6 +110,8 @@ Resources:
             Resource:
               - !GetAtt TriageQueue.Arn
               - !GetAtt TriageDeadLetterQueue.Arn
+              - !GetAtt IntakeEventsQueue.Arn
+              - !GetAtt IntakeEventsDeadLetterQueue.Arn
 
 Outputs:
   TriageQueueUrl:
@@ -81,3 +120,6 @@ Outputs:
   TriageDeadLetterQueueUrl:
     Description: TRIAGE_DLQ_URL in .env
     Value: !Ref TriageDeadLetterQueue
+  IntakeEventsQueueUrl:
+    Description: INTAKE_EVENTS_QUEUE_URL in .env, once the intake worker exists
+    Value: !Ref IntakeEventsQueue
