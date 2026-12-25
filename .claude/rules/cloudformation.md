@@ -20,7 +20,7 @@ Rationale is in `DESIGN.md` §18, *AWS queues and IAM*. Creating, changing or de
 
 - Least privilege: list each action and scope it to the stack's own resource ARNs (`!GetAtt <Queue>.Arn`). No `*` actions or resources.
 - One `Sid` per consumer of the permissions (relay, workers, test), with a comment saying who it's for.
-- A fixed `ManagedPolicyName` needs `CAPABILITY_NAMED_IAM` at deploy time. State it in the deploy command.
+- A fixed `ManagedPolicyName` needs `CAPABILITY_NAMED_IAM` at deploy time. State it in the deploy command. It also blocks any update that needs replacement, so never edit the policy's `Description`.
 
 ## Deploying
 
