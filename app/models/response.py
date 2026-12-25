@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import RequiredInputType, TicketStatus, WorkflowRunStatus
+from app.models.enums import MessageAuthor, RequiredInputType, TicketStatus, WorkflowRunStatus
 
 
 class TicketItem(BaseModel):
@@ -20,6 +20,27 @@ class TicketItem(BaseModel):
 
 class TicketsResponse(BaseModel):
     data: Annotated[list[TicketItem], Field(description="List of all tickets")]
+
+
+class ConversationItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    conversation_id: Annotated[UUID, Field(description="Main ID of the conversation")]
+    user_id: Annotated[str, Field(description="ID of the User who owns the conversation")]
+    created_at: Annotated[datetime, Field(description="Creation time of the conversation")]
+
+
+class MessageItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    message_id: Annotated[UUID, Field(description="Main ID of the message")]
+    author: Annotated[MessageAuthor, Field(description="Who wrote the message")]
+    content: Annotated[str, Field(description="Text of the message")]
+    created_at: Annotated[datetime, Field(description="Creation time of the message")]
+
+
+class MessagesResponse(BaseModel):
+    data: Annotated[list[MessageItem], Field(description="Messages, oldest first")]
 
 
 class StepItem(BaseModel):

@@ -6,6 +6,12 @@ from pydantic import BaseModel, Field, field_validator
 from app.models.enums import RequiredInputType
 
 
+class CreateConversationRequest(BaseModel):
+    user_id: Annotated[
+        str, Field(min_length=1, description="ID of the User who owns the conversation")
+    ]
+
+
 class CreateTicketRequest(BaseModel):
     user_id: Annotated[str, Field(description="ID of the creator of the ticket")]
     message: Annotated[str, Field(description="Message from the creator of the ticket")]
