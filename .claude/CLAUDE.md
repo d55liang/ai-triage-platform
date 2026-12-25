@@ -38,15 +38,15 @@ app/
   main.py                 FastAPI app, /health, router registration
   database.py             Engine (IAM token per connection, pinned TLS), SessionLocal, Transaction (what workers take to open one), Base, get_session
   queue.py                SQS client (ElasticMQ when SQS_ENDPOINT_URL is set), queue URLs, batch send, receive one and delete
-  dependencies.py         FastAPI dependencies (SessionDep)
+  dependencies.py         FastAPI dependencies (SessionDep; TransactionDep and AnthropicDep for Turns)
   models/request.py       Pydantic request bodies
   models/response.py      Pydantic response bodies
   models/orm.py           SQLAlchemy table models
-  models/enums.py         StrEnums shared by API and table models (TicketStatus, MessageAuthor, OutboxEventType, RequiredInputType)
+  models/enums.py         StrEnums shared by API and table models (TicketStatus, UnmatchedReason, MessageAuthor, OutboxEventType, RequiredInputType)
   models/triage.py        What a Triage Provider receives and returns (Candidate, MatchResult)
   models/queue.py         Queue message envelopes as consumers validate them (TicketQueuedMessage)
   routers/                HTTP layer: validation, status codes, error mapping
-  services/               Business logic: IDs, defaults, orchestration
+  services/               Business logic: IDs, defaults, orchestration. A Turn is intake_service.py (the loop), intake_tools.py (tools and their checks) and intake_prompt.py (prompt, state and messages; pure)
   repositories/           Persistence: SQL and row mapping
   providers/              TriageProvider Protocol; triage_prompt.py: the shared prompt, score schema and parser; one adapter per SDK (anthropic_provider.py, gemini_provider.py); factory.py: build_providers() from TRIAGE_PROVIDERS
   workers/relay.py        Outbox relay process: publishes unpublished outbox events to SQS
@@ -54,9 +54,10 @@ app/
   workers/dlq.py          DLQ consumer process: moves each Ticket whose retries are used up to FAILED
 tests/
   conftest.py             Forces the local DATABASE_URL and ElasticMQ; migration, client, empty_queues and transaction fixtures
-  fakes.py                FakeProvider, shared by the Triage service and worker tests
-  helpers.py              API calls shared across test files (create_conversation)
-  test_conversations_api.py  Conversation and Message API tests; Messages are saved directly, since no endpoint writes them yet
+  fakes.py                FakeProvider for Triage; FakeAnthropicClient, which replays a scripted model for Turns
+  helpers.py              Set-up shared across test files (create_conversation, create_ticket)
+  test_conversations_api.py  Conversation and Message reading tests; Messages are saved directly
+  test_intake_api.py      User-started Turns through the API with a scripted model; one live Turn marked llm
   test_tickets_api.py     Ticket API tests through TestClient
   test_workflow_definitions_api.py  Workflow Definition API tests through TestClient
   test_workflow_runs_api.py  Workflow Run tests; creation calls the service directly, since only Triage creates Runs
@@ -116,7 +117,7 @@ ruff format .            # format; add --check to verify without writing
 docker compose up -d     # start the local test database and ElasticMQ (Docker must be running)
 pytest                   # run the local tests; never touches Aurora
 pytest -m aurora         # run the Aurora test deliberately; wakes the cluster
-pytest -m llm            # run the live Triage Provider tests deliberately; costs a little
+pytest -m llm            # run the live Triage Provider and Turn tests deliberately; costs a little
 pytest -m aws            # check the real SQS queues and permissions; no workers may be running against AWS
 ```
 
@@ -130,14 +131,14 @@ Run every command with the venv active (`which alembic` must point into `venv/`)
 
 `TRIAGE_QUEUE_URL` and `TRIAGE_DLQ_URL` are required by anything that imports `app/queue.py` (the relay and the workers; not the API). `SQS_ENDPOINT_URL` is optional and points boto3 at ElasticMQ instead of AWS. For AWS, leave it unset and take both URLs from the `ai-triage-queues` stack's outputs. For local runs: `SQS_ENDPOINT_URL=http://127.0.0.1:9324`, `TRIAGE_QUEUE_URL=http://127.0.0.1:9324/000000000000/triage` and `TRIAGE_DLQ_URL=http://127.0.0.1:9324/000000000000/triage-dlq`. `tests/conftest.py` always sets all three, and `AWS_REGION`.
 
-`ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are read by each SDK itself when `AnthropicProvider` or `GeminiProvider` is built; only the triage worker and `pytest -m llm` need them. `GeminiProvider` raises without its key, and `GOOGLE_API_KEY`, if set, takes priority over `GEMINI_API_KEY`.
+`ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are read by each SDK itself when `AnthropicProvider` or `GeminiProvider` is built; the triage worker and `pytest -m llm` need them, and the API needs `ANTHROPIC_API_KEY` for Turns (its client is built on first use, so other endpoints work without it; a Turn without a key saves the failure reply). `GeminiProvider` raises without its key, and `GOOGLE_API_KEY`, if set, takes priority over `GEMINI_API_KEY`.
 
 `TRIAGE_PROVIDERS` is required by `build_providers()`, which the triage worker calls at startup: a comma-separated list of provider names, e.g. `anthropic,gemini`, or one name to run with a single key locally. An empty list, an unknown name or a repeat raises `ValueError`.
 
 ## Current status
 
 - **Done:** Ticket CRUD API (`/api/tickets`) persisting to Aurora through SQLAlchemy with IAM auth tokens and one session per request; Ticket cancel endpoint (see `DESIGN.md` §11); `Ticket` ORM model, Ticket Status enum, Alembic with the first migration ([ADR 0001](../docs/adr/0001-iam-auth-over-data-api.md)); Ruff lint and format setup (see `DESIGN.md` §13); pytest setup with a local PostgreSQL 17 (see `DESIGN.md` §10); GitHub Actions CI (see `DESIGN.md` §14); Workflow Definition API with immutable versions, publishing and disable/enable (`DESIGN.md` §15, [ADR 0002](../docs/adr/0002-immutable-workflow-definition-versions.md)). Workflow Runs: one per Ticket, pinned to a version, with Required Input submission and cancelling through the Ticket (`DESIGN.md` §17); executing Steps is a later milestone. Triage (`DESIGN.md` §18, [ADR 0003](../docs/adr/0003-consensus-triage.md)), in five PRs: transactional outbox and relay, removing CREATED; the Triage decision with consensus across Triage Providers; the Anthropic and Gemini Triage Providers; the triage worker and DLQ consumer; the AWS queues and their IAM policy as a CloudFormation stack, deployed in `us-east-2`.
-- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in four PRs (plan at the end of §19): Conversations and Messages; User-started Turns; agent-initiated Turns with the intake worker; the AWS queues. The first is built; the migration isn't applied to Aurora yet.
+- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in four PRs (plan at the end of §19): Conversations and Messages; User-started Turns; agent-initiated Turns with the intake worker; the AWS queues. The first two are built; the migrations aren't applied to Aurora yet.
 - **Next:** an offline labelled evaluation set that measures each Triage Provider's accuracy.
 
 Update this section when a milestone starts or lands.
@@ -173,7 +174,7 @@ Follow the existing code. In particular:
    | Marker | Tests | Checks | Needs |
    |---|---|---|---|
    | `aurora` | `test_aurora.py` (1) | IAM token auth and TLS to the real cluster | `.env` DB variables; wakes the cluster |
-   | `llm` | `test_anthropic_provider.py`, `test_gemini_provider.py` (1 each) | One live scoring call per Triage Provider | API keys; costs a fraction of a cent |
+   | `llm` | `test_anthropic_provider.py`, `test_gemini_provider.py`, `test_intake_api.py` (1 each) | One live scoring call per Triage Provider; one live Turn | API keys; costs about a cent |
    | `aws` | `test_sqs_aws.py` (4) | Real queue settings match `elasticmq.conf`; the IAM policy allows the app's calls | AWS credentials; no workers running against AWS |
 
    All three still need Docker, because the migration fixture runs for every session.

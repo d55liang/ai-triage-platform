@@ -1,12 +1,13 @@
 ---
 paths:
   - "app/providers/**"
+  - "app/services/intake_*.py"
   - "tests/test_*_provider.py"
 ---
 
 # LLM provider rules
 
-Rationale is in `DESIGN.md` §18 (*Triage Provider adapters*).
+The sections up to *Models* cover Triage Providers; rationale is in `DESIGN.md` §18 (*Triage Provider adapters*). The Intake Agent is last.
 
 ## Clients
 
@@ -37,3 +38,15 @@ Rationale is in `DESIGN.md` §18 (*Triage Provider adapters*).
 ## Models
 
 - Model IDs are constants in each adapter (`claude-haiku-5-5`, `gemini-3.5-flash-lite`) and are stored with every score. Use the exact ID with no date suffix.
+
+## Intake Agent
+
+Rationale is in `DESIGN.md` §12 and §19.
+
+- Use the **sync** `Anthropic` client from `get_anthropic_client()` (`timeout=20.0`, `max_retries=0`), passed into `run_user_turn` as a parameter. Never build one inside a service.
+- Never call the model with a transaction open.
+- Within a Turn, `system` and `tools` never change and `messages` only grows. Send the assistant's `content` back exactly as returned, thinking blocks included; the API answers 400 to an edited one.
+- Accept a reply only on `end_turn` with text. Run tools only on `tool_use`. Anything else ends the Turn with `FAILURE_REPLY`.
+- Tool schemas use `strict: true` with no length or format constraints; the tool's Pydantic input model checks those. `submit_inputs` isn't strict, because its keys differ per workflow.
+- A tool acts only on its Conversation's Tickets and checks the lease in its own transaction. Return errors the model can act on as `is_error` results, and let everything else raise.
+- Never trust the model for authorisation, and put no IDs from another Conversation in an error.
