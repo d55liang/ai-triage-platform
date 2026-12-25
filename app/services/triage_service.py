@@ -1,4 +1,6 @@
 import asyncio
+from collections import defaultdict
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -7,7 +9,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
-from app.models.enums import TicketStatus
+from app.models.enums import TicketStatus, UnmatchedReason
+from app.models.orm import Ticket, TriageResult
 from app.models.triage import Candidate, MatchResult
 from app.providers.triage_provider import TriageProvider
 from app.repositories.ticket_repository import (
@@ -16,7 +19,7 @@ from app.repositories.ticket_repository import (
     modify_ticket_claim,
     modify_ticket_status,
 )
-from app.repositories.triage_result_repository import save_triage_results
+from app.repositories.triage_result_repository import fetch_triage_results, save_triage_results
 from app.repositories.workflow_definition_repository import (
     DefinitionWithVersion,
     fetch_enabled_workflow_definitions,
@@ -29,6 +32,8 @@ CLAIM_LEASE = timedelta(seconds=45)
 # One attempt must fit inside the lease, which must fit inside the visibility timeout:
 # PROVIDER_TIMEOUT (20 s) < CLAIM_LEASE (45 s) < visibility timeout (60 s).
 PROVIDER_TIMEOUT = timedelta(seconds=20)
+# How many near misses the Intake Agent sees when no provider selected a definition.
+MAX_NEAR_MISSES = 3
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,14 @@ class ProviderScores:
     provider: str
     model: str
     scores: list[MatchResult]
+
+
+@dataclass(frozen=True)
+class UnmatchedExplanation:
+    """Why an UNMATCHED Ticket has no Run, and the definitions worth asking the User about."""
+
+    reason: UnmatchedReason
+    candidates: list[DefinitionWithVersion]
 
 
 def claim_ticket(session: Session, ticket_id: UUID) -> Claim | None:
@@ -132,7 +145,9 @@ async def score_ticket(
     return results
 
 
-def _select_version(scores: list[MatchResult], thresholds: dict[UUID, Decimal]) -> UUID | None:
+def _select_version(
+    scores: Sequence[MatchResult | TriageResult], thresholds: dict[UUID, Decimal]
+) -> UUID | None:
     """One provider's choice: its highest score that meets that version's threshold, if unique."""
     qualifying = [s for s in scores if s.match_confidence >= thresholds[s.version_id]]
     if not qualifying:
@@ -189,3 +204,34 @@ def finish_triage(
         claimed_at=claim.claimed_at,
     )
     return TicketStatus.UNMATCHED
+
+
+def explain_unmatched(session: Session, ticket: Ticket) -> UnmatchedExplanation:
+    """How the providers failed to agree in the Ticket's latest attempt."""
+    rows = fetch_triage_results(session, ticket.ticket_id, ticket.triage_attempts)
+    definitions = {version.version_id: (definition, version) for _, definition, version in rows}
+    thresholds = {
+        version_id: version.confidence_threshold for version_id, (_, version) in definitions.items()
+    }
+    by_provider: defaultdict[str, list[TriageResult]] = defaultdict(list)
+    lowest: dict[UUID, Decimal] = {}
+    for result, _, _ in rows:
+        by_provider[result.provider].append(result)
+        score = result.match_confidence
+        lowest[result.version_id] = min(score, lowest.get(result.version_id, score))
+    # The same rule finish_triage used, so this explains the decision that was made.
+    selections = {_select_version(scores, thresholds) for scores in by_provider.values()} - {None}
+
+    # Highest first, by the lowest score any provider gave: a near miss is one they all found
+    # plausible. The name makes ties stable.
+    ranked = sorted(definitions, key=lambda v: (-lowest[v], definitions[v][0].name))
+    # A definition disabled since then can't be selected again, so it isn't worth asking about.
+    # Dropped only here, after the reason is known.
+    enabled = [version_id for version_id in ranked if definitions[version_id][0].is_enabled]
+    if selections:
+        reason = UnmatchedReason.SPLIT if len(selections) > 1 else UnmatchedReason.ONE_SIDED
+        shown = [version_id for version_id in enabled if version_id in selections]
+    else:
+        reason = UnmatchedReason.NONE
+        shown = enabled[:MAX_NEAR_MISSES]
+    return UnmatchedExplanation(reason, [definitions[version_id] for version_id in shown])

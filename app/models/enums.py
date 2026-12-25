@@ -10,6 +10,12 @@ class TicketStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class UnmatchedReason(StrEnum):
+    SPLIT = "SPLIT"
+    ONE_SIDED = "ONE_SIDED"
+    NONE = "NONE"
+
+
 class WorkflowRunStatus(StrEnum):
     AWAITING_INPUTS = "AWAITING_INPUTS"
     READY = "READY"

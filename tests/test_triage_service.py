@@ -30,6 +30,7 @@ from app.services.triage_service import (
     Claim,
     ProviderScores,
     claim_ticket,
+    explain_unmatched,
     finish_triage,
     release_claim,
     score_ticket,
@@ -548,3 +549,68 @@ def test_deleting_unmatched_ticket_deletes_its_scores(client: TestClient, sessio
     assert client.delete(f"/api/tickets/{claim.ticket_id}").status_code == 200
 
     assert get_results(session, claim.ticket_id) == []
+
+
+# Explaining an UNMATCHED Ticket to the Intake Agent.
+
+
+def explain(session: Session, ticket_id: UUID) -> tuple[str, list[str]]:
+    """The Unmatched Reason and the candidates' names, in the order shown."""
+    explanation = explain_unmatched(session, session.get(Ticket, ticket_id))
+    return explanation.reason, [definition.name for definition, _ in explanation.candidates]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ({"laptop": "0.95"}, {"software": "0.90"}, ("SPLIT", ["laptop", "software"])),
+        ({"laptop": "0.95"}, {"laptop": "0.79"}, ("ONE_SIDED", ["laptop"])),
+        # A tie within one provider counts as no selection.
+        (
+            {"laptop": "0.95", "software": "0.95"},
+            {"laptop": "0.95"},
+            ("ONE_SIDED", ["laptop"]),
+        ),
+        # Ranked by the lowest score: repair (0.60) beats laptop (0.20), which averages higher
+        # than software (0.10, 0.10). At most three are shown.
+        (
+            {"repair": "0.60", "laptop": "0.79", "monitor": "0.50"},
+            {"repair": "0.60", "laptop": "0.20", "monitor": "0.50"},
+            ("NONE", ["repair", "monitor", "laptop"]),
+        ),
+    ],
+    ids=["split", "one-sided", "tie", "none"],
+)
+def test_explain_unmatched(
+    client: TestClient,
+    session: Session,
+    first: dict[str, str],
+    second: dict[str, str],
+    expected: tuple[str, list[str]],
+) -> None:
+    claim = claim_with_definitions(client, session, "laptop", "monitor", "repair", "software")
+    scores = [scores_for("anthropic", claim, first), scores_for("gemini", claim, second)]
+    assert finish(session, claim, scores) == TicketStatus.UNMATCHED
+
+    assert explain(session, claim.ticket_id) == expected
+
+
+def test_explain_unmatched_without_scores(client: TestClient, session: Session) -> None:
+    claim = claim_with_definitions(client, session)
+    assert finish(session, claim, []) == TicketStatus.UNMATCHED
+
+    assert explain(session, claim.ticket_id) == ("NONE", [])
+
+
+def test_explain_unmatched_hides_disabled_definitions(client: TestClient, session: Session) -> None:
+    claim = claim_with_definitions(client, session, "laptop", "software")
+    scores = [
+        scores_for("anthropic", claim, {"laptop": "0.95"}),
+        scores_for("gemini", claim, {"software": "0.95"}),
+    ]
+    finish(session, claim, scores)
+    disabled = next(d.definition_id for d, _ in claim.candidates if d.name == "software")
+    assert client.post(f"/api/workflow-definitions/{disabled}/disable").status_code == 200
+
+    # Still a split: the reason describes what happened.
+    assert explain(session, claim.ticket_id) == ("SPLIT", ["laptop"])
