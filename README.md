@@ -21,7 +21,7 @@ Built with Python, FastAPI, SQLAlchemy and Aurora PostgreSQL, with an outbox-fed
 ![Architecture](docs/architecture.svg)
 
 - **API (FastAPI):** three layers, router → service → repository. Each layer calls only the one below it, and the caller owns the transaction.
-- **PostgreSQL (Aurora Serverless v2):** the single source of truth for Tickets, Workflow Definitions and their versions, Workflow Runs, Triage results, and the outbox.
+- **PostgreSQL (Aurora Serverless v2):** the single source of truth for Conversations and their Messages, Tickets, Workflow Definitions and their versions, Workflow Runs, Triage results, and the outbox.
 - **Relay (producer):** publishes unpublished outbox events to SQS.
 - **SQS queue:** buffers work between the API and the workers, with redelivery and a dead-letter queue.
 - **Triage worker (consumer):** claims a Ticket, has the LLMs score it, and records the decision: TRIAGED with a Workflow Run, or UNMATCHED.
@@ -163,10 +163,13 @@ DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5433/ai_triage_test alembic
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/tickets` | Create a Ticket, which is queued for Triage |
+| `POST` | `/api/conversations` | Start a Conversation for a User |
+| `GET` | `/api/conversations/{conversation_id}` | Get a Conversation and its Tickets |
+| `GET` | `/api/conversations/{conversation_id}/messages` | List Messages, oldest first (`after`, `limit`); poll with the last ID seen |
+| `POST` | `/api/tickets` | Create a Ticket in a Conversation, which is queued for Triage |
 | `GET` | `/api/tickets` | List Tickets |
 | `GET` | `/api/tickets/{ticket_id}` | Get one Ticket |
-| `PATCH` | `/api/tickets/{ticket_id}` | Update a Ticket's `message` (status is system-managed) |
+| `PATCH` | `/api/tickets/{ticket_id}` | Update a Ticket's `request` (status is system-managed) |
 | `DELETE` | `/api/tickets/{ticket_id}` | Delete a Ticket; one with a Workflow Run returns 409 |
 | `POST` | `/api/tickets/{ticket_id}/cancel` | Cancel a Ticket and its Workflow Run; safe to repeat |
 | `GET` | `/api/tickets/{ticket_id}/workflow-run` | Get a Ticket's Workflow Run |
