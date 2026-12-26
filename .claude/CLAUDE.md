@@ -52,13 +52,15 @@ app/
   workers/relay.py        Outbox relay process: publishes unpublished outbox events to SQS
   workers/triage.py       Triage worker process: claims, scores and finishes one queued Ticket per message
   workers/dlq.py          DLQ consumer process: moves each Ticket whose retries are used up to FAILED
+  workers/intake.py       Intake worker process: runs an agent-initiated Turn for each Ticket Triage finished
 tests/
   conftest.py             Forces the local DATABASE_URL and ElasticMQ; migration, client, empty_queues, transaction and finished-Ticket fixtures
   fakes.py                FakeProvider for Triage; FakeAnthropicClient, which replays a scripted model for Turns
   helpers.py              Set-up and reading shared across test files (create_ticket, triage, transcript, leases)
   test_conversations_api.py  Conversation and Message reading tests; Messages are saved directly
   test_intake_api.py      User-started Turns through the API with a scripted model; one live Turn marked llm
-  test_intake_events.py   Agent-initiated Turns with a scripted model; calls run_event_turn directly
+  test_intake_events.py   Agent-initiated Turns with a scripted model; calls run_event_turn directly; one live Turn marked llm
+  test_intake_worker.py   The intake worker's handling of one message, including the wait for a busy Conversation, and the whole path from Triage to a Message
   test_tickets_api.py     Ticket API tests through TestClient
   test_workflow_definitions_api.py  Workflow Definition API tests through TestClient
   test_workflow_runs_api.py  Workflow Run tests; creation calls the service directly, since only Triage creates Runs
@@ -89,6 +91,7 @@ uvicorn app.main:app --reload      # http://localhost:8000/docs, /health, /api/t
 python -m app.workers.relay        # outbox relay: publishes saved events to SQS; Ctrl-C stops it after the current batch
 python -m app.workers.triage       # triage worker: needs TRIAGE_PROVIDERS and the providers' API keys; Ctrl-C stops it after the current message (up to 20 s)
 python -m app.workers.dlq          # DLQ consumer: moves Tickets whose retries are used up to FAILED; Ctrl-C as above
+python -m app.workers.intake       # intake worker: needs ANTHROPIC_API_KEY; Ctrl-C stops it after the current Turn (up to about 2 min)
 ```
 
 ```bash
@@ -130,16 +133,16 @@ Run every command with the venv active (`which alembic` must point into `venv/`)
 
 `DATABASE_URL` is optional and selects a plain engine instead of the IAM one (see `DESIGN.md` §10). `tests/conftest.py` always sets it to the local test database.
 
-`TRIAGE_QUEUE_URL` and `TRIAGE_DLQ_URL` are required by anything that imports `app/queue.py` (the relay and the workers; not the API). `SQS_ENDPOINT_URL` is optional and points boto3 at ElasticMQ instead of AWS. For AWS, leave it unset and take both URLs from the `ai-triage-queues` stack's outputs. For local runs: `SQS_ENDPOINT_URL=http://127.0.0.1:9324`, `TRIAGE_QUEUE_URL=http://127.0.0.1:9324/000000000000/triage` and `TRIAGE_DLQ_URL=http://127.0.0.1:9324/000000000000/triage-dlq`. `tests/conftest.py` always sets all three, and `AWS_REGION`.
+`TRIAGE_QUEUE_URL`, `TRIAGE_DLQ_URL` and `INTAKE_EVENTS_QUEUE_URL` are required by anything that imports `app/queue.py` (the relay and the workers; not the API). `SQS_ENDPOINT_URL` is optional and points boto3 at ElasticMQ instead of AWS. For AWS, leave it unset and take all three URLs from the `ai-triage-queues` stack's outputs. For local runs: `SQS_ENDPOINT_URL=http://127.0.0.1:9324`, `TRIAGE_QUEUE_URL=http://127.0.0.1:9324/000000000000/triage`, `TRIAGE_DLQ_URL=http://127.0.0.1:9324/000000000000/triage-dlq` and `INTAKE_EVENTS_QUEUE_URL=http://127.0.0.1:9324/000000000000/intake-events`. `tests/conftest.py` always sets all four, and `AWS_REGION`.
 
-`ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are read by each SDK itself when `AnthropicProvider` or `GeminiProvider` is built; the triage worker and `pytest -m llm` need them, and the API needs `ANTHROPIC_API_KEY` for Turns (its client is built on first use, so other endpoints work without it; a Turn without a key saves the failure reply). `GeminiProvider` raises without its key, and `GOOGLE_API_KEY`, if set, takes priority over `GEMINI_API_KEY`.
+`ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are read by each SDK itself when `AnthropicProvider` or `GeminiProvider` is built; the triage worker and `pytest -m llm` need them, and the API needs `ANTHROPIC_API_KEY` for Turns (its client is built on first use, so other endpoints work without it; a Turn without a key saves the failure reply). The intake worker needs it too, and won't start without it. `GeminiProvider` raises without its key, and `GOOGLE_API_KEY`, if set, takes priority over `GEMINI_API_KEY`.
 
 `TRIAGE_PROVIDERS` is required by `build_providers()`, which the triage worker calls at startup: a comma-separated list of provider names, e.g. `anthropic,gemini`, or one name to run with a single key locally. An empty list, an unknown name or a repeat raises `ValueError`.
 
 ## Current status
 
 - **Done:** Ticket CRUD API (`/api/tickets`) persisting to Aurora through SQLAlchemy with IAM auth tokens and one session per request; Ticket cancel endpoint (see `DESIGN.md` §11); `Ticket` ORM model, Ticket Status enum, Alembic with the first migration ([ADR 0001](../docs/adr/0001-iam-auth-over-data-api.md)); Ruff lint and format setup (see `DESIGN.md` §13); pytest setup with a local PostgreSQL 17 (see `DESIGN.md` §10); GitHub Actions CI (see `DESIGN.md` §14); Workflow Definition API with immutable versions, publishing and disable/enable (`DESIGN.md` §15, [ADR 0002](../docs/adr/0002-immutable-workflow-definition-versions.md)). Workflow Runs: one per Ticket, pinned to a version, with Required Input submission and cancelling through the Ticket (`DESIGN.md` §17); executing Steps is a later milestone. Triage (`DESIGN.md` §18, [ADR 0003](../docs/adr/0003-consensus-triage.md)), in five PRs: transactional outbox and relay, removing CREATED; the Triage decision with consensus across Triage Providers; the Anthropic and Gemini Triage Providers; the triage worker and DLQ consumer; the AWS queues and their IAM policy as a CloudFormation stack, deployed in `us-east-2`.
-- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in five PRs (plan at the end of §19): Conversations and Messages; User-started Turns; the `intake-events` queues; the agent-initiated Turn; the intake worker and its events. The first four are built and the queues are deployed; the migrations aren't applied to Aurora yet.
+- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in five PRs (plan at the end of §19): Conversations and Messages; User-started Turns; the `intake-events` queues; the agent-initiated Turn; the intake worker and its events. All five are built and the queues are deployed. Left: applying the migrations to Aurora, following the rollout in §19.
 - **Next:** an offline labelled evaluation set that measures each Triage Provider's accuracy.
 
 Update this section when a milestone starts or lands.
@@ -175,7 +178,7 @@ Follow the existing code. In particular:
    | Marker | Tests | Checks | Needs |
    |---|---|---|---|
    | `aurora` | `test_aurora.py` (1) | IAM token auth and TLS to the real cluster | `.env` DB variables; wakes the cluster |
-   | `llm` | `test_anthropic_provider.py`, `test_gemini_provider.py`, `test_intake_api.py` (1 each) | One live scoring call per Triage Provider; one live Turn | API keys; costs about a cent |
+   | `llm` | `test_anthropic_provider.py`, `test_gemini_provider.py`, `test_intake_api.py`, `test_intake_events.py` (1 each) | One live scoring call per Triage Provider; one live Turn of each kind | API keys; costs about a cent |
    | `aws` | `test_sqs_aws.py` (7) | Real queue settings match `elasticmq.conf`; the IAM policy allows the app's calls | AWS credentials; no workers running against AWS |
 
    All three still need Docker, because the migration fixture runs for every session.

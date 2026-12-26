@@ -25,11 +25,12 @@ Built with Python, FastAPI, SQLAlchemy and Aurora PostgreSQL, with an outbox-fed
 - **API (FastAPI):** three layers, router → service → repository. Each layer calls only the one below it, and the caller owns the transaction.
 - **PostgreSQL (Aurora Serverless v2):** the single source of truth for Conversations and their Messages, Tickets, Workflow Definitions and their versions, Workflow Runs, Triage results, and the outbox.
 - **Relay (producer):** publishes unpublished outbox events to SQS.
-- **SQS queue:** buffers work between the API and the workers, with redelivery and a dead-letter queue.
+- **SQS queues:** `triage` carries queued Tickets, and `intake-events` carries the outcome of Triage back to the Intake Agent. Each has redelivery and a dead-letter queue.
 - **Triage worker (consumer):** claims a Ticket, has the LLMs score it, and records the decision: TRIAGED with a Workflow Run, or UNMATCHED.
 - **DLQ consumer:** moves Tickets whose retries are used up to FAILED.
+- **Intake worker (consumer):** when Triage finishes a Ticket, runs a Turn in which the Intake Agent writes first: it asks for missing inputs or a clarification, or says that the Ticket failed. Clients see it by polling the Conversation's Messages.
 
-The API and the workers never call each other; they share only PostgreSQL and the queue, so each can be slow, down or scaled out independently.
+The API and the workers never call each other; they share only PostgreSQL and the queues, so each can be slow, down or scaled out independently.
 
 ### Ticket lifecycle
 
@@ -70,12 +71,13 @@ AWS_REGION=us-east-2
 SQS_ENDPOINT_URL=http://127.0.0.1:9324
 TRIAGE_QUEUE_URL=http://127.0.0.1:9324/000000000000/triage
 TRIAGE_DLQ_URL=http://127.0.0.1:9324/000000000000/triage-dlq
+INTAKE_EVENTS_QUEUE_URL=http://127.0.0.1:9324/000000000000/intake-events
 TRIAGE_PROVIDERS=anthropic,gemini
 ANTHROPIC_API_KEY=<key from the Claude Console>
 GEMINI_API_KEY=<key from Google AI Studio>
 ```
 
-`TRIAGE_PROVIDERS` can name a single provider (for example `anthropic`), which then needs only that key. The API needs `ANTHROPIC_API_KEY` too, for the Intake Agent. Don't also set `GOOGLE_API_KEY`: the Gemini SDK prefers it over `GEMINI_API_KEY`.
+`TRIAGE_PROVIDERS` can name a single provider (for example `anthropic`), which then needs only that key. The API and the intake worker need `ANTHROPIC_API_KEY` too, for the Intake Agent. Don't also set `GOOGLE_API_KEY`: the Gemini SDK prefers it over `GEMINI_API_KEY`.
 
 <details>
 <summary>Running against AWS (Aurora and SQS)</summary>
@@ -104,7 +106,7 @@ aws cloudformation deploy --template-file triage-queues.yaml --stack-name ai-tri
 aws cloudformation execute-change-set --change-set-name <change-set-arn>
 ```
 
-Leave out `SQS_ENDPOINT_URL`, and take `TRIAGE_QUEUE_URL` and `TRIAGE_DLQ_URL` from the stack's outputs:
+Leave out `SQS_ENDPOINT_URL`, and take `TRIAGE_QUEUE_URL`, `TRIAGE_DLQ_URL` and `INTAKE_EVENTS_QUEUE_URL` from the stack's outputs:
 
 ```bash
 aws cloudformation describe-stacks --stack-name ai-triage-queues --query "Stacks[0].Outputs" --output table
@@ -139,6 +141,10 @@ python -m app.workers.triage    # scores queued Tickets with the Triage Provider
 python -m app.workers.dlq       # moves Tickets whose retries are used up to FAILED
 ```
 
+```bash
+python -m app.workers.intake    # lets the Intake Agent write first when Triage finishes a Ticket
+```
+
 ## Test
 
 ```bash
@@ -151,7 +157,7 @@ pytest
 | Command | Checks |
 |---|---|
 | `pytest -m aurora` | IAM token auth and TLS to the real cluster |
-| `pytest -m llm` | One live scoring call per Triage Provider and one live Intake Agent Turn (costs about a cent) |
+| `pytest -m llm` | One live scoring call per Triage Provider and two live Intake Agent Turns (costs about a cent) |
 | `pytest -m aws` | The real queues match the local config, and the IAM policy allows the app's calls. Run it with no workers running against AWS. |
 
 Lint, format and migration checks (all three run in CI on every PR):

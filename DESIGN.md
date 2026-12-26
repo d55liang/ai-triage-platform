@@ -210,7 +210,7 @@ CANCELLED: reachable by User action from QUEUED, TRIAGING, UNMATCHED and TRIAGED
 
 ## 12. Intake Agent: tools for platform operations, Triage for domain requests
 
-Status: **done** for User-started Turns. Agent-initiated Turns are built, but nothing starts one until PR 5 of §19.
+Status: **done**, for User-started and agent-initiated Turns (§19).
 
 ```text
 User Message ─▶ Intake Agent (a bounded tool-calling loop per turn)
@@ -373,7 +373,7 @@ POST /api/workflow-definitions/{id}/enable         set is_enabled to true; a rep
 
 ## 16. Required Inputs: collected after Triage
 
-Status: **in progress**. Input submission and validation are done (§17), and a User-started Turn collects missing inputs. The agent-initiated Turn that asks for them first is built; PR 5 of §19 starts it when Triage finishes.
+Status: **done**. Input submission and validation are in §17; the Turn that asks for missing inputs when Triage finishes is in §19.
 
 ```text
 Triage selects definition ─▶ Ticket TRIAGED + Workflow Run waiting for inputs (one transaction)
@@ -539,19 +539,19 @@ triage worker (separate process, long polling) ◀───┘
   tx1: claim QUEUED → TRIAGING, set claimed_at          commit
        every Triage Provider scores the Ticket            no transaction open
   tx2: insert triage_results, then (fenced by claimed_at)
-       ├─ all agree ─▶ TRIAGING → TRIAGED + Workflow Run [+ outbox ticket.triaged]
-       └─ otherwise ─▶ TRIAGING → UNMATCHED              [+ outbox ticket.unmatched]
+       ├─ all agree ─▶ TRIAGING → TRIAGED + Workflow Run  + outbox ticket.triaged
+       └─ otherwise ─▶ TRIAGING → UNMATCHED               + outbox ticket.unmatched
        commit, then delete the SQS message
   on failure: release the claim (TRIAGING → QUEUED, fenced), leave the message for redelivery
 ```
 
-The bracketed events are written from the Conversation milestone on, together with the `intake-events` queue they go to. Until then nothing could receive them, and the relay's queue lookup would fail on every batch that contained one.
+The DLQ consumer writes `ticket.failed` in the same way. These three events go to `intake-events` and start the Intake Agent's Turn (§19). `_save_finished_event` in `triage_service` writes them through the repository rather than `outbox_service`, which imports the queue URLs: the API imports `triage_service` and shouldn't need them.
 
 ```text
 outbox_events
   event_id      UUID PK
   event_type    VARCHAR(50)    OutboxEventType, CHECK constraint (as §11); stores the value (ticket.queued), not the member name
-  payload       JSONB          {"ticket_id": ...}
+  payload       JSONB          {"ticket_id": ...}, plus triage_attempts for the events that start a Turn
   created_at    TIMESTAMPTZ    DEFAULT now()
   published_at  TIMESTAMPTZ    NULL until the relay has sent it; partial index WHERE published_at IS NULL
 
@@ -700,7 +700,7 @@ Status: **deployed**. The `intake-events` pair was added to the stack in PR 3 of
 
 ## 19. Conversation and the Intake Agent turn
 
-Status: **in progress**. PRs 1 to 4 of the five below are built: Conversations and Messages, User-started Turns, the `intake-events` queues, which are deployed, and the agent-initiated Turn. The worker and the events that start it are PR 5.
+Status: **built**, in the five PRs below. The queues are deployed; the migrations aren't applied to Aurora yet (see the rollout below).
 
 ```text
 conversations                       messages
@@ -757,6 +757,7 @@ GET /api/tickets, GET /api/tickets/{id}, POST /api/tickets/{id}/cancel and DELET
   - **Building the API messages:** the last 20 Messages, with consecutive Messages from one author merged and a leading agent Message dropped so the window starts with the User. An agent-initiated Turn appends a synthetic user-role message naming the event type and `ticket_id`, which isn't stored and never carries free text.
   - **Tools in an agent-initiated Turn:** only `submit_inputs`, which §16 needs for values already in `request`. Nobody has just asked for anything, so the service rejects the other three with an error result; otherwise the model could cancel a Ticket, or rewrite an UNMATCHED request without the User's answer. The model still sees all four tools, because a different list would give the two kinds of Turn different prompt prefixes and break caching.
   - **A busy Conversation has its own error:** `TurnInProgressError`, a `ValueError` so the router still answers 409. A failed model call also raises `ValueError`, and the intake worker must wait and retry only for the lease.
+  - **The intake worker** (`app/workers/intake.py`) has the triage worker's shape: one message at a time, deleted only after the reply commits, and kept if anything raises. It waits only on `TurnInProgressError`, trying again every second for up to 25 s. It reads `ANTHROPIC_API_KEY` at startup and stops without it: the SDK's client accepts a missing key until its first call, and every event would then fail three times into a DLQ that nothing reads.
   - **Stale events:** after taking the lease and before the first LLM call, `run_event_turn` checks that the event has no reply yet, that the Ticket still has the event's status (TRIAGED, UNMATCHED or FAILED), and that its `triage_attempts` is the one in the event's payload. Otherwise it releases the lease and returns nothing, and the worker deletes the message. The attempt matters because a clarified Ticket can become UNMATCHED again: the status then matches both events, and the User would be asked twice. The check runs in its own transaction, after the one that takes the lease: that one reads the Ticket to find its Conversation and may then wait for the Conversation's row, so its copy can be out of date. A `ticket.triaged` whose Run needs no inputs still gets a Turn, so the User hears that the work started.
   - **Timeouts:** each Anthropic call has `timeout=20s` and `max_retries=0` (the SDK defaults are 10 minutes and 2 retries), so five iterations take about 100 s at most, inside the 2-minute lease. The SDK's timeout limits each network wait rather than the whole call, so this is an estimate; the fencing above is what makes an overrun safe. `intake-events` has a 150 s visibility timeout, so a redelivery can't start while the first Turn could still hold it: 25 s waiting for the lease plus about 100 s of Turn is 125 s.
   - **Message times use `clock_timestamp()`**, not `now()`, which is the transaction's start time. In production each Message has its own transaction and either works; a test runs in one transaction, so `now()` would tie every Message and leave their order to random UUIDs.
@@ -782,7 +783,7 @@ GET /api/tickets, GET /api/tickets/{id}, POST /api/tickets/{id}/cancel and DELET
 
 **Why this order:** each PR is safe to run without the next. The queues come before the events because the relay sends a batch in one transaction: if `intake-events` doesn't exist, that send raises, the transaction rolls back, and the `ticket.queued` events in the same batch are sent again every second and never marked published. The consumer comes before the producers so that no event waits for code that doesn't exist.
 
-**Rollout after PR 5:** stop every process, run `alembic upgrade head` on Aurora (PRs 1 and 4 have migrations it doesn't have), set `INTAKE_EVENTS_QUEUE_URL`, then start the relay and the intake worker before the Triage worker and DLQ consumer. A relay running older code can't load the new event types.
+**Rollout after PR 5:** stop every process, the API included, run `alembic upgrade head` on Aurora (PRs 1 and 4 have migrations it doesn't have), set `INTAKE_EVENTS_QUEUE_URL`, then start the relay and the intake worker before the Triage worker and DLQ consumer. A relay running older code can't load the new event types.
 
 ---
 
@@ -798,5 +799,4 @@ GET /api/tickets, GET /api/tickets/{id}, POST /api/tickets/{id}/cancel and DELET
 - `UpdateWorkflowDefinitionRequest` fields are typed without `| None` but default to `None`. This is deliberate: Pydantic doesn't validate defaults, so an omitted field is simply unset (and dropped by `exclude_unset=True`), while an explicit `null` is rejected with 422 instead of reaching a `NOT NULL` column and failing with 500. The cost is an annotation that type checkers flag.
 - `alembic check` doesn't compare `CHECK` constraints, so adding a `TicketStatus` member without a migration passes it. An API test that stores the new status would fail against the old constraint, so add one with each new status.
 - Match Confidence is the model's own estimate and isn't calibrated, so a 0.80 threshold doesn't mean 80% of such matches are right. Comparing providers on labelled requests is the first step towards measuring it.
-- The Intake Agent can't speak first yet: after Triage finishes, the User hears about it only when they next write. The Turn for it is built, and PR 5 of §19 starts it.
-- The Intake Agent's replies aren't evaluated. Tests script the model, so they show that the loop and tools are right, not that the model chooses well; one live Turn is marked `llm`.
+- The Intake Agent's replies aren't evaluated. Tests script the model, so they show that the loop and tools are right, not that the model chooses well; two live Turns are marked `llm`, one started by a User and one by an event.

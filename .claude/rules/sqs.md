@@ -14,7 +14,7 @@ Rationale is in `DESIGN.md` §18.
 
 ## Client
 
-- One SQS client per process, created in `app/queue.py` with an explicit `region_name`, the same way `app/database.py` holds the engine. Queue URLs (`TRIAGE_QUEUE_URL`, `TRIAGE_DLQ_URL`) are read there too, as required variables.
+- One SQS client per process, created in `app/queue.py` with an explicit `region_name`, the same way `app/database.py` holds the engine. Queue URLs (`TRIAGE_QUEUE_URL`, `TRIAGE_DLQ_URL`, `INTAKE_EVENTS_QUEUE_URL`) are read there too, as required variables.
 - Only `app/queue.py` touches boto3's response shapes. It returns plain values (`send_messages` the accepted IDs, `receive_message` a `ReceivedMessage` or `None`).
 - `SQS_ENDPOINT_URL` set means ElasticMQ; unset means AWS. Never hard-code an endpoint or queue URL outside `tests/conftest.py`.
 - Use the default boto3 credential chain. Only CI sets dummy keys, because boto3 won't sign requests without some and ElasticMQ ignores them.
@@ -41,4 +41,4 @@ Rationale is in `DESIGN.md` §18.
 ## Tests
 
 - Tests use ElasticMQ from `docker-compose.yml` on `127.0.0.1:9324`; `tests/conftest.py` hard-sets the endpoint and queue URLs, as it does for `DATABASE_URL`.
-- The queues aren't rolled back with the database. A test that sends or receives uses the `empty_queues` fixture from `tests/conftest.py`, which purges both queues before and after it.
+- The queues aren't rolled back with the database. A test that sends or receives uses the `empty_queues` fixture from `tests/conftest.py`, which purges all four queues before and after it.
