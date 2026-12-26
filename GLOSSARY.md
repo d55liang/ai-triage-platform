@@ -12,14 +12,18 @@ _Avoid_: Chat, session, thread
 
 **Message**:
 One entry in a Conversation, written by the User or by the Intake Agent.
-_Avoid_: Turn, chat, utterance
+_Avoid_: Chat, utterance
+
+**Turn**:
+One cycle in which the Intake Agent reads a Conversation, acts on it and writes one Message. A Turn starts from a User Message, or from a change to one of the Conversation's Tickets. A Conversation has at most one Turn in progress.
+_Avoid_: Round, exchange, step
 
 **Intake Agent**:
 The AI agent the User talks to in a Conversation. It turns each distinct request into a Ticket, acts on existing Tickets (for example cancelling one) at the User's request, and asks the User for missing Required Inputs. It does not triage.
 _Avoid_: Bot, assistant, "the agent" (ambiguous once Triage runs separately)
 
 **Ticket**:
-A single request extracted from a Conversation, which is triaged to at most one Workflow Definition.
+A single request extracted from a Conversation and restated by the Intake Agent as a standalone statement, which is triaged to at most one Workflow Definition.
 _Avoid_: Issue, case, request, message
 
 **Ticket Status**:
@@ -43,6 +47,14 @@ _Avoid_: Routing, classification, assignment
 **Triage Provider**:
 One AI model that independently judges which Workflow Definition a Ticket belongs to. Triage consults several and needs them to agree.
 _Avoid_: Triage agent, model, judge
+
+**Unmatched Reason**:
+How the Triage Providers failed to agree on an UNMATCHED Ticket, which tells the Intake Agent what to ask.
+- **SPLIT**: they selected different Workflow Definitions.
+- **ONE_SIDED**: at least one selected a Workflow Definition and the rest selected none; those that selected chose the same one.
+- **NONE**: none of them selected a Workflow Definition.
+
+_Avoid_: Conflict, disagreement type
 
 **Match Confidence**:
 How sure a Triage Provider is, from 0 to 1, that a Ticket belongs to a particular Workflow Definition.

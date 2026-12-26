@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+
+# Local architecture sketch, not committed
+/architecture.svg

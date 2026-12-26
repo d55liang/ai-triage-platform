@@ -8,17 +8,21 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.main import app
 from app.models.enums import OutboxEventType, TicketStatus
-from app.models.orm import OutboxEvent, Ticket
+from app.models.orm import Conversation, OutboxEvent, Ticket
+from tests.helpers import create_conversation
 
-TICKET = {"user_id": "user-1", "message": "Reset my password"}
-UPDATE_MESSAGE = {"message": "Updated message"}
-UPDATE_MESSAGE_NULL = {"message": None}
+REQUEST = "Reset a password"
+UPDATE_REQUEST = {"request": "Reset the email password"}
+UPDATE_REQUEST_NULL = {"request": None}
 UPDATE_STATUS = {"status": TicketStatus.TRIAGED}
 LIST_LENGTH = 10
 
 
 def create_ticket(client: TestClient) -> dict:
-    response = client.post("/api/tickets", json=TICKET)
+    response = client.post(
+        "/api/tickets",
+        json={"conversation_id": create_conversation(client), "request": REQUEST},
+    )
     assert response.status_code == 201
     return response.json()
 
@@ -37,12 +41,26 @@ def set_status(session: Session, ticket_id: str, status: TicketStatus) -> None:
 
 
 def test_create_ticket(client: TestClient) -> None:
-    ticket = create_ticket(client)
+    conversation_id = create_conversation(client)
 
-    assert ticket["user_id"] == TICKET["user_id"]
-    assert ticket["message"] == TICKET["message"]
+    response = client.post(
+        "/api/tickets", json={"conversation_id": conversation_id, "request": REQUEST}
+    )
+
+    assert response.status_code == 201
+    ticket = response.json()
+    assert ticket["conversation_id"] == conversation_id
+    assert ticket["request"] == REQUEST
     assert ticket["status"] == TicketStatus.QUEUED
     assert ticket["created_at"] is not None
+
+
+def test_create_ticket_in_unknown_conversation_returns_404(client: TestClient) -> None:
+    response = client.post(
+        "/api/tickets", json={"conversation_id": str(uuid4()), "request": REQUEST}
+    )
+
+    assert response.status_code == 404
 
 
 def test_create_ticket_writes_queued_event(client: TestClient, session: Session) -> None:
@@ -84,14 +102,14 @@ def test_list_tickets(client: TestClient) -> None:
     assert ids == {ticket["ticket_id"] for ticket in tickets}
 
 
-def test_update_ticket_message(client: TestClient) -> None:
+def test_update_ticket_request(client: TestClient) -> None:
     ticket = create_ticket(client)
 
-    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_MESSAGE)
+    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_REQUEST)
 
     assert response.status_code == 200
     updated_ticket = get_ticket(client, ticket["ticket_id"])
-    assert updated_ticket["message"] == UPDATE_MESSAGE["message"]
+    assert updated_ticket["request"] == UPDATE_REQUEST["request"]
 
 
 def test_patch_cannot_change_status(client: TestClient) -> None:
@@ -104,10 +122,10 @@ def test_patch_cannot_change_status(client: TestClient) -> None:
     assert updated_ticket["status"] == ticket["status"]
 
 
-def test_patch_rejects_null_message(client: TestClient) -> None:
+def test_patch_rejects_null_request(client: TestClient) -> None:
     ticket = create_ticket(client)
 
-    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_MESSAGE_NULL)
+    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_REQUEST_NULL)
     assert response.status_code == 422
 
 
@@ -172,7 +190,7 @@ def test_unknown_ticket_returns_404(client: TestClient) -> None:
     response_get = client.get(f"/api/tickets/{ticket_id}")
     assert response_get.status_code == 404
 
-    response_patch = client.patch(f"/api/tickets/{ticket_id}", json=UPDATE_MESSAGE)
+    response_patch = client.patch(f"/api/tickets/{ticket_id}", json=UPDATE_REQUEST)
     assert response_patch.status_code == 404
 
     response_delete = client.delete(f"/api/tickets/{ticket_id}")
@@ -193,10 +211,9 @@ def test_malformed_ticket_id_returns_422(client: TestClient) -> None:
 
 
 def test_create_ticket_commits() -> None:
-    """Uses the real get_session, so the row persists and must be removed here."""
-    response = TestClient(app).post("/api/tickets", json=TICKET)
-    assert response.status_code == 201
-    ticket_id = UUID(response.json()["ticket_id"])
+    """Uses the real get_session, so the rows persist and must be removed here."""
+    ticket = create_ticket(TestClient(app))
+    ticket_id = UUID(ticket["ticket_id"])
 
     try:
         with SessionLocal() as session:
@@ -204,6 +221,11 @@ def test_create_ticket_commits() -> None:
     finally:
         with SessionLocal.begin() as session:
             session.execute(delete(Ticket).where(Ticket.ticket_id == ticket_id))
+            session.execute(
+                delete(Conversation).where(
+                    Conversation.conversation_id == UUID(ticket["conversation_id"])
+                )
+            )
             session.execute(
                 delete(OutboxEvent).where(OutboxEvent.payload["ticket_id"].astext == str(ticket_id))
             )

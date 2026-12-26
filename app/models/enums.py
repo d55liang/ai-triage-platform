@@ -23,6 +23,11 @@ class OutboxEventType(StrEnum):
     TICKET_QUEUED = "ticket.queued"
 
 
+class MessageAuthor(StrEnum):
+    USER = "USER"
+    INTAKE_AGENT = "INTAKE_AGENT"
+
+
 class RequiredInputType(StrEnum):
     # Lowercase to match JSON Schema, so a Required Input maps straight into a tool schema.
     STRING = "string"

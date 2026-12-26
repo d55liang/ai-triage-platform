@@ -42,7 +42,7 @@ app/
   models/request.py       Pydantic request bodies
   models/response.py      Pydantic response bodies
   models/orm.py           SQLAlchemy table models
-  models/enums.py         StrEnums shared by API and table models (TicketStatus, OutboxEventType, RequiredInputType)
+  models/enums.py         StrEnums shared by API and table models (TicketStatus, MessageAuthor, OutboxEventType, RequiredInputType)
   models/triage.py        What a Triage Provider receives and returns (Candidate, MatchResult)
   models/queue.py         Queue message envelopes as consumers validate them (TicketQueuedMessage)
   routers/                HTTP layer: validation, status codes, error mapping
@@ -55,6 +55,8 @@ app/
 tests/
   conftest.py             Forces the local DATABASE_URL and ElasticMQ; migration, client, empty_queues and transaction fixtures
   fakes.py                FakeProvider, shared by the Triage service and worker tests
+  helpers.py              API calls shared across test files (create_conversation)
+  test_conversations_api.py  Conversation and Message API tests; Messages are saved directly, since no endpoint writes them yet
   test_tickets_api.py     Ticket API tests through TestClient
   test_workflow_definitions_api.py  Workflow Definition API tests through TestClient
   test_workflow_runs_api.py  Workflow Run tests; creation calls the service directly, since only Triage creates Runs
@@ -67,7 +69,7 @@ tests/
   test_anthropic_provider.py  The Anthropic adapter's request and answer handling; one live call marked llm
   test_gemini_provider.py  The Gemini adapter's config and answer handling; one live call marked llm
   test_provider_factory.py  Building providers from TRIAGE_PROVIDERS; no API calls
-  test_migrations.py      Downgrade and upgrade round trip
+  test_migrations.py      Downgrade and upgrade round trip; moving Tickets into Conversations with committed rows
   test_aurora.py          IAM connectivity (marked aurora, excluded by default)
   test_sqs_aws.py         The real queues' settings and the IAM policy's permissions (marked aws, excluded by default)
 docker-compose.yml        PostgreSQL 17 on 127.0.0.1:5433 and ElasticMQ on 127.0.0.1:9324, for tests
@@ -135,8 +137,8 @@ Run every command with the venv active (`which alembic` must point into `venv/`)
 ## Current status
 
 - **Done:** Ticket CRUD API (`/api/tickets`) persisting to Aurora through SQLAlchemy with IAM auth tokens and one session per request; Ticket cancel endpoint (see `DESIGN.md` §11); `Ticket` ORM model, Ticket Status enum, Alembic with the first migration ([ADR 0001](../docs/adr/0001-iam-auth-over-data-api.md)); Ruff lint and format setup (see `DESIGN.md` §13); pytest setup with a local PostgreSQL 17 (see `DESIGN.md` §10); GitHub Actions CI (see `DESIGN.md` §14); Workflow Definition API with immutable versions, publishing and disable/enable (`DESIGN.md` §15, [ADR 0002](../docs/adr/0002-immutable-workflow-definition-versions.md)). Workflow Runs: one per Ticket, pinned to a version, with Required Input submission and cancelling through the Ticket (`DESIGN.md` §17); executing Steps is a later milestone. Triage (`DESIGN.md` §18, [ADR 0003](../docs/adr/0003-consensus-triage.md)), in five PRs: transactional outbox and relay, removing CREATED; the Triage decision with consensus across Triage Providers; the Anthropic and Gemini Triage Providers; the triage worker and DLQ consumer; the AWS queues and their IAM policy as a CloudFormation stack, deployed in `us-east-2`.
-- **In progress:** nothing.
-- **Next:** Conversation and the Intake Agent (`DESIGN.md` §19), including the turn that collects Required Inputs (§16); its design is in §19 but hasn't been grilled into PRs yet. Then an offline labelled evaluation set that measures each Triage Provider's accuracy.
+- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in four PRs (plan at the end of §19): Conversations and Messages; User-started Turns; agent-initiated Turns with the intake worker; the AWS queues. The first is built; the migration isn't applied to Aurora yet.
+- **Next:** an offline labelled evaluation set that measures each Triage Provider's accuracy.
 
 Update this section when a milestone starts or lands.
 

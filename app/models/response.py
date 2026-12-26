@@ -5,21 +5,48 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import RequiredInputType, TicketStatus, WorkflowRunStatus
+from app.models.enums import MessageAuthor, RequiredInputType, TicketStatus, WorkflowRunStatus
 
 
 class TicketItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     ticket_id: Annotated[UUID, Field(description="Main ID of the ticket")]
-    user_id: Annotated[str, Field(description="ID of the creator of the ticket")]
-    message: Annotated[str, Field(description="Message from the creator of the ticket")]
+    conversation_id: Annotated[UUID, Field(description="Conversation the ticket belongs to")]
+    request: Annotated[str, Field(description="One request, as a standalone statement")]
     status: Annotated[TicketStatus, Field(description="Status of the ticket")]
     created_at: Annotated[datetime, Field(description="Creation time of the ticket")]
 
 
 class TicketsResponse(BaseModel):
     data: Annotated[list[TicketItem], Field(description="List of all tickets")]
+
+
+class ConversationItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    conversation_id: Annotated[UUID, Field(description="Main ID of the conversation")]
+    user_id: Annotated[str, Field(description="ID of the User who owns the conversation")]
+    created_at: Annotated[datetime, Field(description="Creation time of the conversation")]
+
+
+class ConversationWithTicketsItem(ConversationItem):
+    tickets: Annotated[
+        list[TicketItem], Field(description="Tickets drawn from the conversation, oldest first")
+    ]
+
+
+class MessageItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    message_id: Annotated[UUID, Field(description="Main ID of the message")]
+    author: Annotated[MessageAuthor, Field(description="Who wrote the message")]
+    content: Annotated[str, Field(description="Text of the message")]
+    created_at: Annotated[datetime, Field(description="Creation time of the message")]
+
+
+class MessagesResponse(BaseModel):
+    data: Annotated[list[MessageItem], Field(description="Messages, oldest first")]
 
 
 class StepItem(BaseModel):

@@ -22,7 +22,13 @@ ticket_router = APIRouter(prefix="/tickets", tags=["tickets"])
 
 @ticket_router.post("", response_model=TicketItem, status_code=201)
 def create_ticket_api(request: CreateTicketRequest, session: SessionDep) -> Ticket:
-    return create_ticket(session, user_id=request.user_id, message=request.message)
+    try:
+        return create_ticket(session, request.conversation_id, request.request)
+    except KeyError as e:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Create failed: conversation {request.conversation_id} not found.",
+        ) from e
 
 
 @ticket_router.get("", response_model=TicketsResponse, status_code=200)
