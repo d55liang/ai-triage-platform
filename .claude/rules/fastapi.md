@@ -14,5 +14,5 @@ paths:
 - Translate domain errors to `HTTPException` in the router only, with a clear `detail` message and `raise ... from e`. Missing resource → 404.
 - For `PATCH`, use `request.model_dump(exclude_unset=True)` so omitted fields aren't overwritten.
 - Use `def` handlers while the database client is synchronous. Switch to `async def` only with an async driver, never by calling blocking I/O inside `async def`.
-- Use dependencies (`Depends`) for cross-cutting concerns such as DB sessions and auth, not module globals inside handlers. Handlers that touch the database take `session: SessionDep` (from `app/dependencies.py`) and pass it to the service.
+- Use dependencies (`Depends`) for cross-cutting concerns such as DB sessions and auth, not module globals inside handlers. Handlers that touch the database take `session: SessionDep` (from `app/dependencies.py`) and pass it to the service. The exception is a handler that waits on a model: it takes `transaction: TransactionDep` instead, so no transaction is open during the call (`DESIGN.md` §19).
 - Keep `/health` free of any dependency on the database so it reports process liveness.

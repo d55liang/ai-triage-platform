@@ -129,11 +129,11 @@ Status: **done**.
 
 ## 9. PATCH partial updates with a column allowlist
 
-- **Decision:** `PATCH /tickets/{id}` uses `model_dump(exclude_unset=True)`, and the repository only sets attributes listed in `ALLOWED_COLUMNS` (currently `request`); the ORM emits an `UPDATE` for the changed attributes only.
-- **Why:** clients send only the fields they want to change. With raw SQL the allowlist prevented injection through column names. With the ORM, injection isn't possible, and the allowlist instead guarantees that `ticket_id`, `status` and `created_at` can never be changed through `PATCH`, even if the request model grew by mistake. Status is system-managed (§11).
+- **Decision:** `PATCH /workflow-definitions/{id}` uses `model_dump(exclude_unset=True)`, and the repository only sets attributes listed in `ALLOWED_COLUMNS` (currently `name`); the ORM emits an `UPDATE` for the changed attributes only.
+- **Why:** clients send only the fields they want to change. With raw SQL the allowlist prevented injection through column names. With the ORM, injection isn't possible, and the allowlist instead guarantees that `definition_id`, `is_enabled` and `created_at` can never be changed through `PATCH`, even if the request model grew by mistake. Enabling and disabling have their own endpoints (§15).
 - **Alternatives:** PUT with a full replacement (simpler, but clients must send everything).
-- **Tradeoffs:** unknown fields such as `status` are ignored with a 200 rather than rejected; `extra="forbid"` on the request model would turn them into a 422.
-- **Soundbite:** "Partial updates via PATCH. The request model and a repository allowlist both limit what can change, so status stays system-managed."
+- **Tradeoffs:** unknown fields such as `is_enabled` are ignored with a 200 rather than rejected; `extra="forbid"` on the request model would turn them into a 422.
+- **Soundbite:** "Partial updates via PATCH. The request model and a repository allowlist both limit what can change, so everything else stays system-managed."
 
 ## 10. Testing: local PostgreSQL first, Aurora for what matters
 
@@ -201,7 +201,7 @@ CANCELLED: reachable by User action from QUEUED, TRIAGING, UNMATCHED and TRIAGED
   - A read followed by a write has a race: a worker could commit `TRIAGED` in between and the cancel would overwrite it. Here the database checks the status and writes it in one statement. Under `READ COMMITTED`, a cancel that meets an uncommitted worker update waits, re-checks the committed status, then matches no row.
   - `TRIAGED` was left out until Workflow Runs existed, because a status-only cancel couldn't cancel the Run. It joined the allowed statuses in the change that cancels the Run too (§17).
   - A retry after a lost response should succeed, because the caller's goal is already met.
-  - `status` stays out of `ALLOWED_COLUMNS`, so `PATCH` still can't change it.
+  - No endpoint sets `status` directly, and Tickets have no `PATCH` (§19).
   - Cancelling is `POST` because it's a domain command with its own transition rules, not a client-supplied change. It needs no body, and the server decides whether it's allowed.
 - **What workers must do:** cancelling only protects a Ticket if workers also use compare-and-set. Claiming, finishing and the timeout back to `QUEUED` each check the expected status. The `TRIAGED` update and the Workflow Run insert share one transaction, and a worker that matches no row creates no Run.
 - **Alternatives:** `PATCH /tickets/{id}` with `{"status": "CANCELLED"}` (one fewer route, but it implies clients can set a system-managed field, and every other status value would need rejecting); `PATCH` or `PUT` on `/tickets/{id}/cancel` (no field to change and no representation to replace, so the verb means nothing); `SELECT ... FOR UPDATE`, then check and set (plain ORM, and one read tells 404 from 409, but it breaks the rule that every transition is a compare-and-set); returning 409 on a repeat cancel (stricter, but reports a failure for something that succeeded); a custom exception (more precise, but one more class where `ValueError` mirrors the `KeyError` convention).
@@ -210,7 +210,7 @@ CANCELLED: reachable by User action from QUEUED, TRIAGING, UNMATCHED and TRIAGED
 
 ## 12. Intake Agent: tools for platform operations, Triage for domain requests
 
-Status: **planned**.
+Status: **done** for User-started Turns; agent-initiated Turns come next (§19).
 
 ```text
 User Message ─▶ Intake Agent (a bounded tool-calling loop per turn)
@@ -373,7 +373,7 @@ POST /api/workflow-definitions/{id}/enable         set is_enabled to true; a rep
 
 ## 16. Required Inputs: collected after Triage
 
-Status: **planned**. Input submission and validation come with the Workflow Run milestone (§17); the Intake Agent turn that collects them comes with Conversation.
+Status: **in progress**. Input submission and validation are done (§17), and a User-started Turn collects missing inputs. The agent-initiated Turn that asks for them first is PR 3 of §19.
 
 ```text
 Triage selects definition ─▶ Ticket TRIAGED + Workflow Run waiting for inputs (one transaction)
@@ -518,7 +518,7 @@ POST /api/workflow-runs/{run_id}/inputs      submit Required Inputs; 404 / 409 /
 
 ## 18. Triage: outbox, SQS and consensus across providers
 
-Status: **done**, built before Conversation (§19) in five PRs that each leave the app runnable (`POST /api/tickets` keeps working until §19 removes it):
+Status: **done**, built before Conversation (§19) in five PRs that each leave the app runnable (`POST /api/tickets` kept working until §19 removed it):
 
 1. **Outbox (merged):** remove CREATED with a hand-written `CHECK` migration, so `create_ticket` inserts QUEUED plus an outbox row; the `outbox_events` table, the relay, ElasticMQ in `docker-compose.yml` and CI, and an `sqs.md` rules file.
 2. **Triage decision (merged):** `triage_results`, `claimed_at` and `triage_attempts`; the `TriageProvider` Protocol and a fake; the Triage service (`claim_ticket`, `score_ticket`, `finish_triage`, `release_claim`), with `create_workflow_run` fenced by `claimed_at`; tested by calling the service directly. The worker loop that calls them comes in PR 4.
@@ -697,7 +697,7 @@ tickets.triage_attempts  INTEGER DEFAULT 0     incremented in tx2; at most 3
 
 ## 19. Conversation and the Intake Agent turn
 
-Status: **in progress**. PR 1 of the four below, Conversations and Messages, is built; the Intake Agent isn't.
+Status: **in progress**. PRs 1 and 2 of the four below, Conversations and Messages and User-started Turns, are built; agent-initiated Turns aren't.
 
 ```text
 conversations                       messages
@@ -727,6 +727,7 @@ GET /api/tickets, GET /api/tickets/{id}, POST /api/tickets/{id}/cancel and DELET
   - Only User and Intake Agent Messages are stored. Tool calls and their results aren't. Each turn, the service injects the Conversation's current state: its Tickets, their statuses and their Runs' `missing_inputs`.
   - A turn commits step by step, and no transaction is open during an LLM call: (1) save the User's Message, (2) each tool call in its own transaction, (3) save the Intake Agent's reply. If an LLM call fails mid-turn, effects already committed stay, and a User Turn gets a fixed error reply.
   - **The route opens its own transactions:** `POST /messages` takes a `TransactionDep`, which supplies `SessionLocal.begin`, instead of `SessionDep`. `SessionDep` is one transaction per request, so it would hold one of the pool's two connections through every LLM call, and nothing (the lease, a new Ticket, the User's Message) would be visible to others until the Turn ended. Workers already take a `Transaction` this way, and tests override it with the same savepoint fixture.
+  - **Tools are fenced too:** each tool's transaction first checks that the Turn still holds its lease, locking the Conversation row until it commits. Otherwise a slow Turn could create a Ticket beside the Turn that replaced it. A Turn that has lost its lease stops with 409 and saves no reply; the User's Message stays.
   - **A failed tool call rolls back first:** the service catches a tool's error outside its `with transaction()` block, so the tool's writes are undone before the error becomes a result for the model.
   - Messages are read from Postgres only, with no application cache. Each turn sends the last 20 Messages plus the injected state, using `claude-sonnet-5-6` (§12).
   - **Clarifying an UNMATCHED Ticket:** the tool `clarify_ticket(ticket_id, request)` takes the whole request rewritten as one coherent statement. In one transaction the service compare-and-sets UNMATCHED → QUEUED, replaces `request` and writes a `ticket.queued` outbox row. The old wording stays in the Messages and the old scores in `triage_results`. After 3 Triage attempts the agent tells the User no workflow fits, and the Ticket stays UNMATCHED.
@@ -749,10 +750,10 @@ GET /api/tickets, GET /api/tickets/{id}, POST /api/tickets/{id}/cancel and DELET
     The lowest score ranks near misses because a definition then ranks high only if every provider found it plausible. A tie within one provider counts as no selection. Definitions disabled since scoring are left out after the reason is worked out, and an attempt with no candidates is `NONE` with an empty list. The User's answer only rewrites `request`: the Ticket is triaged again, and every provider must still agree.
   - **The state is frozen within a Turn:** it is built once, before the first LLM call. Later calls only append: the assistant's content exactly as returned, thinking blocks included, then the tool results, which carry any change such as a new `ticket_id`. The API checks each thinking block against everything before it, and Sonnet 5.6 answers 400 if `system`, `tools` or an earlier message changed.
   - **The clarification limit is the service's:** `clarify_ticket` returns an error result when `triage_attempts >= 3`. The state shows the count, so the agent can tell the User without trying.
-  - **Failure replies (User Turns only):** if an LLM call fails, or five iterations pass without a final text reply, the service saves a fixed Intake Agent Message, clears the lease in the same transaction and returns 201 with it. Not saving it would return a reply that `GET /messages` never shows; a 503 would invite a retry that saves the User's Message twice. A failed agent-initiated Turn saves no Message: it releases the lease and raises, so SQS redelivers the event and it ends in the DLQ if it keeps failing. A saved apology would carry the event's `outbox_event_id`, so the retry would count the event as answered and the question would never be asked.
+  - **Failure replies (User Turns only):** if an LLM call fails, or five iterations pass without a final text reply, the service saves a fixed Intake Agent Message, clears the lease in the same transaction and returns 201 with it. Not saving it would return a reply that `GET /messages` never shows; a 503 would invite a retry that saves the User's Message twice. Any other unexpected error in a Turn, such as a bug in a tool, is logged and ends the same way, so the Conversation isn't locked until the lease expires. A failed agent-initiated Turn saves no Message: it releases the lease and raises, so SQS redelivers the event and it ends in the DLQ if it keeps failing. A saved apology would carry the event's `outbox_event_id`, so the retry would count the event as answered and the question would never be asked.
   - **Building the API messages:** the last 20 Messages, with consecutive Messages from one author merged and a leading agent Message dropped so the window starts with the User. An agent-initiated Turn appends a synthetic user-role message naming the event type and `ticket_id`, which isn't stored and never carries free text.
   - **Stale events:** after taking the lease and before the first LLM call, the intake worker checks that the event has no reply yet and that the Ticket still has the event's status (TRIAGED, UNMATCHED or FAILED), and otherwise releases the lease and deletes the message without one. A `ticket.triaged` whose Run needs no inputs still gets a Turn, so the User hears that the work started.
-  - **Timeouts:** each Anthropic call has `timeout=20s` and `max_retries=0` (the SDK defaults are 10 minutes and 2 retries), so five iterations take at most about 100 s, inside the 2-minute lease. `intake-events` has a 150 s visibility timeout, so a redelivery can't start while the first Turn could still hold it: 25 s waiting for the lease plus about 100 s of Turn is 125 s.
+  - **Timeouts:** each Anthropic call has `timeout=20s` and `max_retries=0` (the SDK defaults are 10 minutes and 2 retries), so five iterations take about 100 s at most, inside the 2-minute lease. The SDK's timeout limits each network wait rather than the whole call, so this is an estimate; the fencing above is what makes an overrun safe. `intake-events` has a 150 s visibility timeout, so a redelivery can't start while the first Turn could still hold it: 25 s waiting for the lease plus about 100 s of Turn is 125 s.
   - **Message times use `clock_timestamp()`**, not `now()`, which is the transaction's start time. In production each Message has its own transaction and either works; a test runs in one transaction, so `now()` would tie every Message and leave their order to random UUIDs.
   - **FAILED Tickets:** no tool retries or cancels one (§11), so the agent offers to create a new Ticket.
   - **Conversations have no status** and never close in this milestone. A User may have several, and each one's tools see only its own Tickets.
@@ -783,7 +784,8 @@ GET /api/tickets, GET /api/tickets/{id}, POST /api/tickets/{id}/cancel and DELET
 - Concurrent claims have no automated test either. Checked by hand: eight threads, each on its own connection, claimed one committed QUEUED Ticket at once, and exactly one got a claim (§18).
 - Concurrent Required Input submissions have no automated test either, for the same reason. Checked by hand: the second `UPDATE` waited for the first to commit, and the Run kept both values (§17).
 - The test session is shared by every request in a test, so a request that fails after writing could leave a stale object in its cache: the savepoint rolls back the database, but an object refreshed by `UPDATE ... RETURNING` isn't expired with it. The override in `tests/conftest.py` expires the session after a failed request, as a fresh production session would never see the stale object. Found when a cancel that returned 409 still read back as CANCELLED.
-- `UpdateTicketRequest` fields are typed without `| None` but default to `None`. This is deliberate: Pydantic doesn't validate defaults, so an omitted field is simply unset (and dropped by `exclude_unset=True`), while an explicit `null` is rejected with 422 instead of reaching a `NOT NULL` column and failing with 500. The cost is an annotation that type checkers flag.
+- `UpdateWorkflowDefinitionRequest` fields are typed without `| None` but default to `None`. This is deliberate: Pydantic doesn't validate defaults, so an omitted field is simply unset (and dropped by `exclude_unset=True`), while an explicit `null` is rejected with 422 instead of reaching a `NOT NULL` column and failing with 500. The cost is an annotation that type checkers flag.
 - `alembic check` doesn't compare `CHECK` constraints, so adding a `TicketStatus` member without a migration passes it. An API test that stores the new status would fail against the old constraint, so add one with each new status.
 - Match Confidence is the model's own estimate and isn't calibrated, so a 0.80 threshold doesn't mean 80% of such matches are right. Comparing providers on labelled requests is the first step towards measuring it.
-- The Intake Agent doesn't exist yet, so nothing writes Messages through the API, and Tickets are still created with `POST /api/tickets`, which Triage picks up (§18). PR 2 of §19 replaces both.
+- The Intake Agent can't speak first yet: after Triage finishes, the User hears about it only when they next write. PR 3 of §19 fixes this.
+- The Intake Agent's replies aren't evaluated. Tests script the model, so they show that the loop and tools are right, not that the model chooses well; one live Turn is marked `llm`.

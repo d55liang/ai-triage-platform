@@ -26,18 +26,19 @@ from app.models.orm import (
 )
 from app.models.triage import Candidate, MatchResult
 from app.repositories.workflow_definition_repository import DefinitionWithVersion
+from app.services.ticket_service import clarify_ticket
 from app.services.triage_service import (
     Claim,
     ProviderScores,
     claim_ticket,
+    explain_unmatched,
     finish_triage,
     release_claim,
     score_ticket,
 )
 from tests.fakes import FakeProvider
-from tests.helpers import create_conversation
+from tests.helpers import REQUEST, create_conversation, create_ticket
 
-REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -46,15 +47,6 @@ WORKFLOW_DEFINITION = {
     "required_inputs": [],
     "sample_requests": ["My laptop died, I need a new one"],
 }
-
-
-def create_ticket(client: TestClient) -> UUID:
-    response = client.post(
-        "/api/tickets",
-        json={"conversation_id": create_conversation(client), "request": REQUEST},
-    )
-    assert response.status_code == 201
-    return UUID(response.json()["ticket_id"])
 
 
 def create_definition(client: TestClient, name: str) -> UUID:
@@ -81,7 +73,7 @@ def expire_claim(session: Session, claim: Claim) -> Claim:
 
 
 def test_claim_queued_ticket(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
 
     claim = claim_ticket(session, ticket_id)
 
@@ -96,7 +88,7 @@ def test_claim_includes_only_enabled_definitions(client: TestClient, session: Se
     enabled_id = create_definition(client, "Laptop Request")
     disabled_id = create_definition(client, "Monitor Request")
     assert client.post(f"/api/workflow-definitions/{disabled_id}/disable").status_code == 200
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
 
     claim = claim_ticket(session, ticket_id)
 
@@ -109,7 +101,7 @@ def test_claim_lists_candidates_by_name(client: TestClient, session: Session) ->
     # Created out of order, so insertion order alone can't pass the test.
     for name in ["Monitor Request", "Keyboard Request", "Laptop Request"]:
         create_definition(client, name)
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
 
     claim = claim_ticket(session, ticket_id)
 
@@ -118,7 +110,7 @@ def test_claim_lists_candidates_by_name(client: TestClient, session: Session) ->
 
 
 def test_claim_is_given_once(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     claim_ticket(session, ticket_id)
 
     # A duplicate delivery of the same message.
@@ -126,7 +118,7 @@ def test_claim_is_given_once(client: TestClient, session: Session) -> None:
 
 
 def test_claim_cancelled_ticket(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     assert client.post(f"/api/tickets/{ticket_id}/cancel").status_code == 200
 
     assert claim_ticket(session, ticket_id) is None
@@ -138,7 +130,7 @@ def test_claim_unknown_ticket(session: Session) -> None:
 
 
 def test_claim_takes_over_expired_lease(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     stale = expire_claim(session, claim_ticket(session, ticket_id))
 
     claim = claim_ticket(session, ticket_id)
@@ -149,7 +141,7 @@ def test_claim_takes_over_expired_lease(client: TestClient, session: Session) ->
 
 
 def test_release_returns_ticket_to_queued(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     claim = claim_ticket(session, ticket_id)
 
     release_claim(session, claim)
@@ -159,7 +151,7 @@ def test_release_returns_ticket_to_queued(client: TestClient, session: Session) 
 
 
 def test_release_after_takeover_leaves_new_owner(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     stale = expire_claim(session, claim_ticket(session, ticket_id))
     claim_ticket(session, ticket_id)
 
@@ -170,7 +162,7 @@ def test_release_after_takeover_leaves_new_owner(client: TestClient, session: Se
 
 
 def test_release_after_cancel_does_nothing(client: TestClient, session: Session) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_ticket(session, create_conversation(client))
     claim = claim_ticket(session, ticket_id)
     assert client.post(f"/api/tickets/{ticket_id}/cancel").status_code == 200
 
@@ -317,7 +309,7 @@ def test_score_without_providers_is_rejected() -> None:
 def claim_with_definitions(client: TestClient, session: Session, *names: str) -> Claim:
     for name in names:
         create_definition(client, name)
-    claim = claim_ticket(session, create_ticket(client))
+    claim = claim_ticket(session, create_ticket(session, create_conversation(client)))
     assert claim is not None
     return claim
 
@@ -548,3 +540,86 @@ def test_deleting_unmatched_ticket_deletes_its_scores(client: TestClient, sessio
     assert client.delete(f"/api/tickets/{claim.ticket_id}").status_code == 200
 
     assert get_results(session, claim.ticket_id) == []
+
+
+# Explaining an UNMATCHED Ticket to the Intake Agent.
+
+
+def explain(session: Session, ticket_id: UUID) -> tuple[str, list[str]]:
+    """The Unmatched Reason and the candidates' names, in the order shown."""
+    explanation = explain_unmatched(session, session.get(Ticket, ticket_id))
+    return explanation.reason, [definition.name for definition, _ in explanation.candidates]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ({"laptop": "0.95"}, {"software": "0.90"}, ("SPLIT", ["laptop", "software"])),
+        ({"laptop": "0.95"}, {"laptop": "0.79"}, ("ONE_SIDED", ["laptop"])),
+        # A tie within one provider counts as no selection.
+        (
+            {"laptop": "0.95", "software": "0.95"},
+            {"laptop": "0.95"},
+            ("ONE_SIDED", ["laptop"]),
+        ),
+        # Ranked by the lowest score: repair (0.60) beats laptop (0.20), which averages higher
+        # than software (0.10, 0.10). At most three are shown.
+        (
+            {"repair": "0.60", "laptop": "0.79", "monitor": "0.50"},
+            {"repair": "0.60", "laptop": "0.20", "monitor": "0.50"},
+            ("NONE", ["repair", "monitor", "laptop"]),
+        ),
+    ],
+    ids=["split", "one-sided", "tie", "none"],
+)
+def test_explain_unmatched(
+    client: TestClient,
+    session: Session,
+    first: dict[str, str],
+    second: dict[str, str],
+    expected: tuple[str, list[str]],
+) -> None:
+    claim = claim_with_definitions(client, session, "laptop", "monitor", "repair", "software")
+    scores = [scores_for("anthropic", claim, first), scores_for("gemini", claim, second)]
+    assert finish(session, claim, scores) == TicketStatus.UNMATCHED
+
+    assert explain(session, claim.ticket_id) == expected
+
+
+def test_explain_unmatched_without_scores(client: TestClient, session: Session) -> None:
+    claim = claim_with_definitions(client, session)
+    assert finish(session, claim, []) == TicketStatus.UNMATCHED
+
+    assert explain(session, claim.ticket_id) == ("NONE", [])
+
+
+def test_explain_unmatched_hides_disabled_definitions(client: TestClient, session: Session) -> None:
+    claim = claim_with_definitions(client, session, "laptop", "software")
+    scores = [
+        scores_for("anthropic", claim, {"laptop": "0.95"}),
+        scores_for("gemini", claim, {"software": "0.95"}),
+    ]
+    finish(session, claim, scores)
+    disabled = next(d.definition_id for d, _ in claim.candidates if d.name == "software")
+    assert client.post(f"/api/workflow-definitions/{disabled}/disable").status_code == 200
+
+    # Still a split: the reason describes what happened.
+    assert explain(session, claim.ticket_id) == ("SPLIT", ["laptop"])
+
+
+def test_explain_unmatched_uses_the_latest_attempt(client: TestClient, session: Session) -> None:
+    claim = claim_with_definitions(client, session, "laptop", "software")
+    split = [
+        scores_for("anthropic", claim, {"laptop": "0.95"}),
+        scores_for("gemini", claim, {"software": "0.95"}),
+    ]
+    finish(session, claim, split)
+    clarify_ticket(session, claim.ticket_id, "Install an editor")
+    second = claim_ticket(session, claim.ticket_id)
+    one_sided = [
+        scores_for("anthropic", second, {}),
+        scores_for("gemini", second, {"software": "0.95"}),
+    ]
+    finish(session, second, one_sided)
+
+    assert explain(session, claim.ticket_id) == ("ONE_SIDED", ["software"])

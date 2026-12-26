@@ -20,9 +20,8 @@ from app.models.orm import Ticket, TriageResult, WorkflowRun
 from app.services.triage_service import claim_ticket
 from app.workers.triage import handle_message
 from tests.fakes import FakeProvider
-from tests.helpers import create_conversation
+from tests.helpers import create_conversation, create_ticket
 
-REQUEST = "Replace a dead laptop"
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
     "description": "Order a new laptop for the User",
@@ -39,16 +38,11 @@ def runner() -> Iterator[asyncio.Runner]:
         yield runner
 
 
-def create_ticket(client: TestClient) -> UUID:
+def create_matchable_ticket(client: TestClient, session: Session) -> UUID:
     """A QUEUED Ticket, with one enabled Workflow Definition to score against."""
     response = client.post("/api/workflow-definitions", json=WORKFLOW_DEFINITION)
     assert response.status_code == 201
-    response = client.post(
-        "/api/tickets",
-        json={"conversation_id": create_conversation(client), "request": REQUEST},
-    )
-    assert response.status_code == 201
-    return UUID(response.json()["ticket_id"])
+    return create_ticket(session, create_conversation(client))
 
 
 def queued_message(ticket_id: UUID) -> str:
@@ -73,7 +67,7 @@ def count_rows(session: Session, model: type[TriageResult | WorkflowRun], ticket
 def test_agreement_triages_ticket(
     client: TestClient, session: Session, transaction: Transaction, runner: asyncio.Runner
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     providers = [FakeProvider("a"), FakeProvider("b")]
 
     handle_message(queued_message(ticket_id), providers, runner, transaction)
@@ -85,7 +79,7 @@ def test_agreement_triages_ticket(
 def test_disagreement_leaves_ticket_unmatched(
     client: TestClient, session: Session, transaction: Transaction, runner: asyncio.Runner
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     providers = [FakeProvider("a"), FakeProvider("b", confidence="0.10")]
 
     handle_message(queued_message(ticket_id), providers, runner, transaction)
@@ -97,7 +91,7 @@ def test_disagreement_leaves_ticket_unmatched(
 def test_ticket_claimed_elsewhere_is_left_alone(
     client: TestClient, session: Session, transaction: Transaction, runner: asyncio.Runner
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     assert claim_ticket(session, ticket_id) is not None
     provider = FakeProvider("a")
 
@@ -110,7 +104,7 @@ def test_ticket_claimed_elsewhere_is_left_alone(
 def test_cancelled_ticket_is_left_alone(
     client: TestClient, session: Session, transaction: Transaction, runner: asyncio.Runner
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     assert client.post(f"/api/tickets/{ticket_id}/cancel").status_code == 200
     provider = FakeProvider("a")
 
@@ -123,7 +117,7 @@ def test_cancelled_ticket_is_left_alone(
 def test_provider_failure_releases_claim(
     client: TestClient, session: Session, transaction: Transaction, runner: asyncio.Runner
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     providers = [FakeProvider("a"), FakeProvider("b", error=RuntimeError("provider down"))]
 
     with pytest.raises(ExceptionGroup):
@@ -145,7 +139,7 @@ def test_malformed_message_is_rejected(
     runner: asyncio.Runner,
     change: dict[str, object],
 ) -> None:
-    ticket_id = create_ticket(client)
+    ticket_id = create_matchable_ticket(client, session)
     body = json.dumps({**json.loads(queued_message(ticket_id)), **change})
     provider = FakeProvider("a")
 

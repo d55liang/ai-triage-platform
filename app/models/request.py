@@ -1,8 +1,7 @@
 from decimal import Decimal
 from typing import Annotated
-from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.models.enums import RequiredInputType
 
@@ -13,13 +12,13 @@ class CreateConversationRequest(BaseModel):
     ]
 
 
-class CreateTicketRequest(BaseModel):
-    conversation_id: Annotated[UUID, Field(description="Conversation the ticket belongs to")]
-    request: Annotated[str, Field(description="One request, as a standalone statement")]
-
-
-class UpdateTicketRequest(BaseModel):
-    request: Annotated[str, Field(description="One request, as a standalone statement")] = None
+class CreateMessageRequest(BaseModel):
+    content: Annotated[
+        str,
+        # Stripped first, so a blank Message is rejected too: the model API refuses blank text.
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
+        Field(description="What the User says"),
+    ]
 
 
 class StepRequest(BaseModel):

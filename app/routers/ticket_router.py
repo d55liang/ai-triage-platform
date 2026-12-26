@@ -4,31 +4,17 @@ from fastapi import APIRouter, HTTPException
 
 from app.dependencies import SessionDep
 from app.models.orm import Ticket
-from app.models.request import CreateTicketRequest, UpdateTicketRequest
 from app.models.response import TicketItem, TicketsResponse, WorkflowRunItem
 from app.routers.workflow_run_router import to_workflow_run_item
 from app.services.ticket_service import (
     cancel_ticket,
-    create_ticket,
     delete_ticket,
     get_all_tickets,
     get_ticket,
-    update_ticket,
 )
 from app.services.workflow_run_service import get_workflow_run_for_ticket
 
 ticket_router = APIRouter(prefix="/tickets", tags=["tickets"])
-
-
-@ticket_router.post("", response_model=TicketItem, status_code=201)
-def create_ticket_api(request: CreateTicketRequest, session: SessionDep) -> Ticket:
-    try:
-        return create_ticket(session, request.conversation_id, request.request)
-    except KeyError as e:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Create failed: conversation {request.conversation_id} not found.",
-        ) from e
 
 
 @ticket_router.get("", response_model=TicketsResponse, status_code=200)
@@ -57,18 +43,6 @@ def delete_ticket_api(ticket_id: UUID, session: SessionDep) -> Ticket:
         # A triaged Ticket keeps its Workflow Run's history, so it can be cancelled but not deleted.
         raise HTTPException(
             status_code=409, detail=f"Delete failed: ticket {ticket_id} has a workflow run."
-        ) from e
-    return ticket
-
-
-@ticket_router.patch("/{ticket_id}", response_model=TicketItem, status_code=200)
-def update_ticket_api(ticket_id: UUID, request: UpdateTicketRequest, session: SessionDep) -> Ticket:
-    request_dict = request.model_dump(exclude_unset=True)
-    try:
-        ticket = update_ticket(session, ticket_id, request_dict)
-    except KeyError as e:
-        raise HTTPException(
-            status_code=404, detail=f"Update failed: ticket {ticket_id} not found."
         ) from e
     return ticket
 

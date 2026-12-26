@@ -1,12 +1,14 @@
 # AI Triage Platform
 ![CI](https://github.com/d55liang/ai-triage-platform/actions/workflows/ci.yml/badge.svg)
 
-A backend that turns natural-language requests into structured work. Each request becomes a **Ticket**. **Triage** has two LLMs (Claude and Gemini) independently score the Ticket against a catalogue of admin-defined **Workflow Definitions**, and creates a **Workflow Run** only when both choose the same workflow above its **Confidence Threshold**.
+A backend that turns natural-language requests into structured work. A User talks to an **Intake Agent**, and each request becomes a **Ticket**. **Triage** has two LLMs (Claude and Gemini) independently score the Ticket against a catalogue of admin-defined **Workflow Definitions**, and creates a **Workflow Run** only when both choose the same workflow above its **Confidence Threshold**.
 
 Built with Python, FastAPI, SQLAlchemy and Aurora PostgreSQL, with an outbox-fed Amazon SQS pipeline and background workers.
 
 ## Highlights
 
+- **A bounded agent loop.** The Intake Agent (Claude) turns a chat Message into Tickets through four tools. The loop is hand-written: at most five model calls, each tool in its own transaction, none open while the model thinks, and a lease so a Conversation has one Turn at a time. The model decides what to call; the service decides what's allowed.
+- **Disagreement becomes a question.** When the Triage Providers don't agree, how they disagreed tells the Intake Agent what to ask, and the User breaks the tie.
 - **Consensus triage.** Two Triage Providers from different vendors score every candidate workflow. A Run starts only when they agree, which trades some recall for precision: a wrong Run starts unwanted work, while an unmatched Ticket costs one clarifying question.
 - **Schema-constrained LLM output.** Each request gets its own JSON schema with one required score per candidate workflow, so a model can't skip, repeat or invent a workflow. Scores are validated and rounded before they're compared with thresholds.
 - **No lost or duplicated work.** A Ticket and its queue event commit in one transaction (a transactional outbox), and a relay publishes the event to SQS. Delivery is at least once, and every status change is a compare-and-set, so duplicate messages, retries and worker crashes are harmless.
@@ -36,6 +38,7 @@ QUEUED ──claimed──▶ TRIAGING ──providers agree──▶ TRIAGED (+
    ▲                   ├──────no agreed match──▶ UNMATCHED
    └── retry ──────────┤
                        └──3 failed attempts────▶ FAILED
+UNMATCHED ──User clarifies──▶ QUEUED, up to 3 attempts
 CANCELLED: by the User from QUEUED, TRIAGING, UNMATCHED or TRIAGED
 ```
 
@@ -46,7 +49,7 @@ CANCELLED: by the User from QUEUED, TRIAGING, UNMATCHED or TRIAGED
 | Language and API | Python 3.13, FastAPI, Pydantic v2 |
 | Database | Aurora PostgreSQL 17 Serverless v2, SQLAlchemy 2 over psycopg 3, Alembic |
 | Queue | Amazon SQS through boto3; ElasticMQ locally |
-| LLMs | Anthropic API (Claude Haiku 5.5), Gemini API (Gemini 3.5 Flash-Lite) |
+| LLMs | Anthropic API (Claude Sonnet 5.6 for intake, Haiku 5.5 for Triage), Gemini API (Gemini 3.5 Flash-Lite) |
 | Infrastructure | AWS CloudFormation, IAM database authentication |
 | Quality | Ruff, pytest, GitHub Actions |
 
@@ -72,7 +75,7 @@ ANTHROPIC_API_KEY=<key from the Claude Console>
 GEMINI_API_KEY=<key from Google AI Studio>
 ```
 
-`TRIAGE_PROVIDERS` can name a single provider (for example `anthropic`), which then needs only that key. Don't also set `GOOGLE_API_KEY`: the Gemini SDK prefers it over `GEMINI_API_KEY`.
+`TRIAGE_PROVIDERS` can name a single provider (for example `anthropic`), which then needs only that key. The API needs `ANTHROPIC_API_KEY` too, for the Intake Agent. Don't also set `GOOGLE_API_KEY`: the Gemini SDK prefers it over `GEMINI_API_KEY`.
 
 <details>
 <summary>Running against AWS (Aurora and SQS)</summary>
@@ -143,12 +146,12 @@ docker compose up -d
 pytest
 ```
 
-`pytest` runs against the local PostgreSQL and ElasticMQ, with fake Triage Providers. It never touches AWS or calls an LLM. Deliberate checks against real services are opt-in:
+`pytest` runs against the local PostgreSQL and ElasticMQ, with a scripted Intake Agent model and fake Triage Providers. It never touches AWS or calls an LLM. Deliberate checks against real services are opt-in:
 
 | Command | Checks |
 |---|---|
 | `pytest -m aurora` | IAM token auth and TLS to the real cluster |
-| `pytest -m llm` | One live scoring call per Triage Provider (costs a fraction of a cent) |
+| `pytest -m llm` | One live scoring call per Triage Provider and one live Intake Agent Turn (costs about a cent) |
 | `pytest -m aws` | The real queues match the local config, and the IAM policy allows the app's calls. Run it with no workers running against AWS. |
 
 Lint, format and migration checks (all three run in CI on every PR):
@@ -166,10 +169,9 @@ DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5433/ai_triage_test alembic
 | `POST` | `/api/conversations` | Start a Conversation for a User |
 | `GET` | `/api/conversations/{conversation_id}` | Get a Conversation and its Tickets |
 | `GET` | `/api/conversations/{conversation_id}/messages` | List Messages, oldest first (`after`, `limit`); poll with the last ID seen |
-| `POST` | `/api/tickets` | Create a Ticket in a Conversation, which is queued for Triage |
+| `POST` | `/api/conversations/{conversation_id}/messages` | Send a Message and get the Intake Agent's reply; 409 while a Turn is in progress |
 | `GET` | `/api/tickets` | List Tickets |
 | `GET` | `/api/tickets/{ticket_id}` | Get one Ticket |
-| `PATCH` | `/api/tickets/{ticket_id}` | Update a Ticket's `request` (status is system-managed) |
 | `DELETE` | `/api/tickets/{ticket_id}` | Delete a Ticket; one with a Workflow Run returns 409 |
 | `POST` | `/api/tickets/{ticket_id}/cancel` | Cancel a Ticket and its Workflow Run; safe to repeat |
 | `GET` | `/api/tickets/{ticket_id}/workflow-run` | Get a Ticket's Workflow Run |

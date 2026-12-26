@@ -28,3 +28,14 @@ def fetch_messages(
         )
     statement = statement.order_by(Message.created_at, Message.message_id).limit(limit)
     return list(session.scalars(statement).all())
+
+
+def fetch_latest_messages(session: Session, conversation_id: UUID, limit: int) -> list[Message]:
+    """The last `limit` Messages, oldest first."""
+    statement = (
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at.desc(), Message.message_id.desc())
+        .limit(limit)
+    )
+    return list(reversed(session.scalars(statement).all()))

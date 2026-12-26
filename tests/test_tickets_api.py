@@ -2,29 +2,14 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import SessionLocal
-from app.main import app
 from app.models.enums import OutboxEventType, TicketStatus
-from app.models.orm import Conversation, OutboxEvent, Ticket
-from tests.helpers import create_conversation
+from app.models.orm import OutboxEvent, Ticket
+from tests.helpers import create_conversation, create_ticket
 
-REQUEST = "Reset a password"
-UPDATE_REQUEST = {"request": "Reset the email password"}
-UPDATE_REQUEST_NULL = {"request": None}
-UPDATE_STATUS = {"status": TicketStatus.TRIAGED}
 LIST_LENGTH = 10
-
-
-def create_ticket(client: TestClient) -> dict:
-    response = client.post(
-        "/api/tickets",
-        json={"conversation_id": create_conversation(client), "request": REQUEST},
-    )
-    assert response.status_code == 201
-    return response.json()
 
 
 def get_ticket(client: TestClient, ticket_id: str) -> dict:
@@ -34,37 +19,19 @@ def get_ticket(client: TestClient, ticket_id: str) -> dict:
     return response.json()
 
 
+def new_ticket(client: TestClient, session: Session) -> dict:
+    ticket_id = create_ticket(session, create_conversation(client))
+    return get_ticket(client, str(ticket_id))
+
+
 def set_status(session: Session, ticket_id: str, status: TicketStatus) -> None:
     """Only cancelling changes a status through the API so far, so tests set the rest directly."""
     session.get(Ticket, UUID(ticket_id)).status = status
     session.flush()
 
 
-def test_create_ticket(client: TestClient) -> None:
-    conversation_id = create_conversation(client)
-
-    response = client.post(
-        "/api/tickets", json={"conversation_id": conversation_id, "request": REQUEST}
-    )
-
-    assert response.status_code == 201
-    ticket = response.json()
-    assert ticket["conversation_id"] == conversation_id
-    assert ticket["request"] == REQUEST
-    assert ticket["status"] == TicketStatus.QUEUED
-    assert ticket["created_at"] is not None
-
-
-def test_create_ticket_in_unknown_conversation_returns_404(client: TestClient) -> None:
-    response = client.post(
-        "/api/tickets", json={"conversation_id": str(uuid4()), "request": REQUEST}
-    )
-
-    assert response.status_code == 404
-
-
 def test_create_ticket_writes_queued_event(client: TestClient, session: Session) -> None:
-    ticket = create_ticket(client)
+    ticket = new_ticket(client, session)
 
     # The outbox has no API, so the event is read from the database.
     events = session.scalars(
@@ -77,8 +44,8 @@ def test_create_ticket_writes_queued_event(client: TestClient, session: Session)
     assert events[0].published_at is None
 
 
-def test_get_ticket(client: TestClient) -> None:
-    ticket = create_ticket(client)
+def test_get_ticket(client: TestClient, session: Session) -> None:
+    ticket = new_ticket(client, session)
 
     response = client.get(f"/api/tickets/{ticket['ticket_id']}")
 
@@ -92,8 +59,8 @@ def test_health(client: TestClient) -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_list_tickets(client: TestClient) -> None:
-    tickets = [create_ticket(client) for _ in range(LIST_LENGTH)]
+def test_list_tickets(client: TestClient, session: Session) -> None:
+    tickets = [new_ticket(client, session) for _ in range(LIST_LENGTH)]
 
     response = client.get("/api/tickets")
     assert response.status_code == 200
@@ -102,35 +69,17 @@ def test_list_tickets(client: TestClient) -> None:
     assert ids == {ticket["ticket_id"] for ticket in tickets}
 
 
-def test_update_ticket_request(client: TestClient) -> None:
-    ticket = create_ticket(client)
+def test_tickets_cannot_be_created_or_edited_directly(client: TestClient, session: Session) -> None:
+    ticket = new_ticket(client, session)
 
-    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_REQUEST)
+    created = client.post("/api/tickets", json=ticket)
+    edited = client.patch(f"/api/tickets/{ticket['ticket_id']}", json={"request": "Other"})
 
-    assert response.status_code == 200
-    updated_ticket = get_ticket(client, ticket["ticket_id"])
-    assert updated_ticket["request"] == UPDATE_REQUEST["request"]
-
-
-def test_patch_cannot_change_status(client: TestClient) -> None:
-    ticket = create_ticket(client)
-
-    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_STATUS)
-
-    assert response.status_code == 200
-    updated_ticket = get_ticket(client, ticket["ticket_id"])
-    assert updated_ticket["status"] == ticket["status"]
+    assert (created.status_code, edited.status_code) == (405, 405)
 
 
-def test_patch_rejects_null_request(client: TestClient) -> None:
-    ticket = create_ticket(client)
-
-    response = client.patch(f"/api/tickets/{ticket['ticket_id']}", json=UPDATE_REQUEST_NULL)
-    assert response.status_code == 422
-
-
-def test_delete_ticket(client: TestClient) -> None:
-    ticket = create_ticket(client)
+def test_delete_ticket(client: TestClient, session: Session) -> None:
+    ticket = new_ticket(client, session)
 
     response_delete = client.delete(f"/api/tickets/{ticket['ticket_id']}")
     assert response_delete.status_code == 200
@@ -149,7 +98,7 @@ def test_delete_ticket(client: TestClient) -> None:
     ],
 )
 def test_cancel_ticket(client: TestClient, session: Session, status: TicketStatus) -> None:
-    ticket = create_ticket(client)
+    ticket = new_ticket(client, session)
     set_status(session, ticket["ticket_id"], status)
 
     response = client.post(f"/api/tickets/{ticket['ticket_id']}/cancel")
@@ -159,8 +108,8 @@ def test_cancel_ticket(client: TestClient, session: Session, status: TicketStatu
     assert get_ticket(client, ticket["ticket_id"])["status"] == TicketStatus.CANCELLED
 
 
-def test_cancel_ticket_twice_succeeds(client: TestClient) -> None:
-    ticket = create_ticket(client)
+def test_cancel_ticket_twice_succeeds(client: TestClient, session: Session) -> None:
+    ticket = new_ticket(client, session)
 
     response_first = client.post(f"/api/tickets/{ticket['ticket_id']}/cancel")
     response_second = client.post(f"/api/tickets/{ticket['ticket_id']}/cancel")
@@ -175,7 +124,7 @@ def test_cancel_ticket_twice_succeeds(client: TestClient) -> None:
 def test_cancel_rejected_for_status(
     client: TestClient, session: Session, status: TicketStatus
 ) -> None:
-    ticket = create_ticket(client)
+    ticket = new_ticket(client, session)
     set_status(session, ticket["ticket_id"], status)
 
     response = client.post(f"/api/tickets/{ticket['ticket_id']}/cancel")
@@ -189,9 +138,6 @@ def test_unknown_ticket_returns_404(client: TestClient) -> None:
 
     response_get = client.get(f"/api/tickets/{ticket_id}")
     assert response_get.status_code == 404
-
-    response_patch = client.patch(f"/api/tickets/{ticket_id}", json=UPDATE_REQUEST)
-    assert response_patch.status_code == 404
 
     response_delete = client.delete(f"/api/tickets/{ticket_id}")
     assert response_delete.status_code == 404
@@ -208,24 +154,3 @@ def test_malformed_ticket_id_returns_422(client: TestClient) -> None:
 
     response_cancel = client.post(f"/api/tickets/{malformed_id}/cancel")
     assert response_cancel.status_code == 422
-
-
-def test_create_ticket_commits() -> None:
-    """Uses the real get_session, so the rows persist and must be removed here."""
-    ticket = create_ticket(TestClient(app))
-    ticket_id = UUID(ticket["ticket_id"])
-
-    try:
-        with SessionLocal() as session:
-            assert session.get(Ticket, ticket_id) is not None
-    finally:
-        with SessionLocal.begin() as session:
-            session.execute(delete(Ticket).where(Ticket.ticket_id == ticket_id))
-            session.execute(
-                delete(Conversation).where(
-                    Conversation.conversation_id == UUID(ticket["conversation_id"])
-                )
-            )
-            session.execute(
-                delete(OutboxEvent).where(OutboxEvent.payload["ticket_id"].astext == str(ticket_id))
-            )

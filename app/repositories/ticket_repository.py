@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.models.enums import TicketStatus
 from app.models.orm import Ticket
 
-ALLOWED_COLUMNS = ["request"]
 RUN_FOREIGN_KEY = "fk_workflow_runs_ticket_id_tickets"
 
 
@@ -56,16 +55,6 @@ def remove_ticket(session: Session, ticket_id: UUID) -> Ticket:
     return ticket
 
 
-def modify_ticket(session: Session, ticket_id: UUID, params: dict) -> Ticket:
-    ticket = session.get(Ticket, ticket_id)
-    if ticket is None:
-        raise KeyError(ticket_id)
-    columns = [column for column in params if column in ALLOWED_COLUMNS]
-    for column in columns:
-        setattr(ticket, column, params[column])
-    return ticket
-
-
 def modify_ticket_status(
     session: Session,
     ticket_id: UUID,
@@ -83,6 +72,27 @@ def modify_ticket_status(
     ).one_or_none()
     if ticket is None:
         # No row matched: fetch_ticket raises KeyError if it's missing, so past it the status is the problem.
+        fetch_ticket(session, ticket_id)
+        raise ValueError(ticket_id)
+    return ticket
+
+
+def modify_ticket_clarified(
+    session: Session, ticket_id: UUID, request: str, max_attempts: int
+) -> Ticket:
+    """Replaces an UNMATCHED Ticket's request and queues it, unless its attempts are used up."""
+    ticket = session.scalars(
+        update(Ticket)
+        .where(
+            Ticket.ticket_id == ticket_id,
+            Ticket.status == TicketStatus.UNMATCHED,
+            Ticket.triage_attempts < max_attempts,
+        )
+        .values(request=request, status=TicketStatus.QUEUED)
+        .returning(Ticket)
+    ).one_or_none()
+    if ticket is None:
+        # As in modify_ticket_status: KeyError if it's missing, otherwise its state is the problem.
         fetch_ticket(session, ticket_id)
         raise ValueError(ticket_id)
     return ticket
