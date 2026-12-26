@@ -11,6 +11,7 @@ os.environ["AWS_REGION"] = "us-east-2"
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from alembic import command
@@ -21,8 +22,10 @@ from sqlalchemy.orm import Session
 from app.database import Transaction, engine, get_session
 from app.dependencies import get_anthropic_client, get_transaction
 from app.main import app
+from app.models.enums import TicketStatus
 from app.queue import TRIAGE_DLQ_URL, TRIAGE_QUEUE_URL, sqs_client
 from tests.fakes import FakeAnthropicClient
+from tests.helpers import BUDGET, create_conversation, create_definition, create_ticket, triage
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -93,3 +96,29 @@ def client(transaction: Transaction, anthropic_client: FakeAnthropicClient) -> I
     app.dependency_overrides[get_anthropic_client] = lambda: anthropic_client
     yield TestClient(app)
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def conversation_id(client: TestClient) -> str:
+    return create_conversation(client)
+
+
+@pytest.fixture
+def awaiting_ticket(client: TestClient, session: Session, conversation_id: str) -> UUID:
+    """A TRIAGED Ticket whose Run still needs a budget."""
+    create_definition(client, "Laptop Request", [BUDGET])
+    ticket_id = create_ticket(session, conversation_id)
+    agreed = {"Laptop Request": "0.95"}
+    assert triage(session, ticket_id, agreed, agreed) == TicketStatus.TRIAGED
+    return ticket_id
+
+
+@pytest.fixture
+def unmatched_ticket(client: TestClient, session: Session, conversation_id: str) -> UUID:
+    """An UNMATCHED Ticket whose two providers selected different definitions."""
+    for name in ("Laptop Request", "Software Request"):
+        create_definition(client, name, [])
+    ticket_id = create_ticket(session, conversation_id)
+    status = triage(session, ticket_id, {"Laptop Request": "0.95"}, {"Software Request": "0.90"})
+    assert status == TicketStatus.UNMATCHED
+    return ticket_id
