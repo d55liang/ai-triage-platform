@@ -23,7 +23,7 @@ Rationale is in `DESIGN.md` §18.
 
 - Only the outbox relay sends messages. Application code never calls SQS directly in a request; it writes an outbox event in the same transaction as its change (`DESIGN.md` §18).
 - Send with `send_message_batch`, at most 10 entries per call. A batch can partly fail: treat only the IDs in `Successful` as sent, and leave the rest unpublished for the next batch. Never send an empty batch.
-- Message bodies are the JSON envelope `{"event_id", "event_type", "payload"}`. Payloads carry IDs, not copies of rows, so a message can't go stale.
+- Message bodies are the JSON envelope `{"event_id", "event_type", "payload"}`. Payloads carry IDs, not copies of rows, so a message can't go stale. The one addition is `triage_attempts` on the events that start a Turn: it identifies the attempt the event is about.
 
 ## Consuming
 
