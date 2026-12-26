@@ -196,7 +196,7 @@ class OutboxEvent(Base):
             values_callable=lambda members: [member.value for member in members],
         )
     )
-    payload: Mapped[dict[str, str]] = mapped_column(JSONB)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

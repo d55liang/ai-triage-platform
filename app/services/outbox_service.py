@@ -4,12 +4,17 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models.enums import OutboxEventType
-from app.queue import TRIAGE_QUEUE_URL, send_messages
+from app.queue import INTAKE_EVENTS_QUEUE_URL, TRIAGE_QUEUE_URL, send_messages
 from app.repositories.outbox_repository import fetch_unpublished_events, modify_events_published
 
 # SendMessageBatch takes at most 10 messages, so one batch is one call per queue.
 BATCH_SIZE = 10
-EVENT_QUEUES = {OutboxEventType.TICKET_QUEUED: TRIAGE_QUEUE_URL}
+EVENT_QUEUES = {
+    OutboxEventType.TICKET_QUEUED: TRIAGE_QUEUE_URL,
+    OutboxEventType.TICKET_TRIAGED: INTAKE_EVENTS_QUEUE_URL,
+    OutboxEventType.TICKET_UNMATCHED: INTAKE_EVENTS_QUEUE_URL,
+    OutboxEventType.TICKET_FAILED: INTAKE_EVENTS_QUEUE_URL,
+}
 
 
 def publish_pending_events(session: Session) -> int:
