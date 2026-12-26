@@ -37,7 +37,7 @@ from app.services.triage_service import (
     score_ticket,
 )
 from tests.fakes import FakeProvider
-from tests.helpers import REQUEST, create_conversation, create_ticket
+from tests.helpers import REQUEST, create_conversation, create_ticket, finished_events, triage
 
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
@@ -623,3 +623,30 @@ def test_explain_unmatched_uses_the_latest_attempt(client: TestClient, session: 
     finish(session, second, one_sided)
 
     assert explain(session, claim.ticket_id) == ("ONE_SIDED", ["software"])
+
+
+def test_triaged_ticket_is_announced(session: Session, awaiting_ticket: UUID) -> None:
+    assert finished_events(session, awaiting_ticket) == [
+        ("ticket.triaged", {"ticket_id": str(awaiting_ticket), "triage_attempts": 1})
+    ]
+
+
+def test_each_unmatched_attempt_is_announced(session: Session, unmatched_ticket: UUID) -> None:
+    clarify_ticket(session, unmatched_ticket, "Order a laptop")
+    assert triage(session, unmatched_ticket, {}, {}) == TicketStatus.UNMATCHED
+
+    # In any order: created_at is the same for every row of one test.
+    events = finished_events(session, unmatched_ticket)
+    assert [event_type for event_type, _ in events] == ["ticket.unmatched"] * 2
+    assert sorted(payload["triage_attempts"] for _, payload in events) == [1, 2]
+
+
+def test_lost_claim_announces_nothing(client: TestClient, session: Session) -> None:
+    ticket_id = create_ticket(session, create_conversation(client))
+    claim = claim_ticket(session, ticket_id)
+    assert claim is not None
+    assert client.post(f"/api/tickets/{ticket_id}/cancel").status_code == 200
+
+    assert finish_triage(session, claim, []) is None
+
+    assert finished_events(session, ticket_id) == []

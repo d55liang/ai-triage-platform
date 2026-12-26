@@ -9,10 +9,11 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
-from app.models.enums import TicketStatus, UnmatchedReason
+from app.models.enums import OutboxEventType, TicketStatus, UnmatchedReason
 from app.models.orm import Ticket, TriageResult
 from app.models.triage import Candidate, MatchResult
 from app.providers.triage_provider import TriageProvider
+from app.repositories.outbox_repository import save_outbox_event
 from app.repositories.ticket_repository import (
     fetch_ticket,
     modify_ticket_attempts,
@@ -90,14 +91,29 @@ def release_claim(session: Session, claim: Claim) -> None:
         )
 
 
+def _save_finished_event(
+    session: Session, event_type: OutboxEventType, ticket_id: UUID, triage_attempts: int
+) -> None:
+    # Same transaction as the status it announces, so the User always hears how Triage ended.
+    event = {
+        "event_id": uuid4(),
+        "event_type": event_type,
+        "payload": {"ticket_id": str(ticket_id), "triage_attempts": triage_attempts},
+    }
+    save_outbox_event(session, event)
+
+
 def fail_ticket(session: Session, ticket_id: UUID) -> bool:
     """Moves a Ticket whose retries are used up to FAILED; False if it had already moved on."""
     # QUEUED: every attempt failed and released its claim. TRIAGING: a worker crashed on the last
     # receive. Not fenced by claimed_at: a slow worker's own fenced finish then matches nothing.
     # ValueError: the Ticket moved on (cancelled, finished). KeyError: it was deleted.
     with suppress(ValueError, KeyError):
-        modify_ticket_status(
+        ticket = modify_ticket_status(
             session, ticket_id, [TicketStatus.QUEUED, TicketStatus.TRIAGING], TicketStatus.FAILED
+        )
+        _save_finished_event(
+            session, OutboxEventType.TICKET_FAILED, ticket_id, ticket.triage_attempts
         )
         return True
     return False
@@ -161,7 +177,8 @@ def _select_version(
 def finish_triage(
     session: Session, claim: Claim, scores: list[ProviderScores]
 ) -> TicketStatus | None:
-    """Stores every score, then creates the Run if every provider chose the same version.
+    """Stores every score, creates the Run if every provider chose the same version, and announces
+    the outcome.
 
     Returns None if the claim was lost (cancelled or taken over): stop. Raises ValueError if the
     chosen definition was disabled during scoring: release the claim and retry.
@@ -195,6 +212,7 @@ def finish_triage(
     selections = {_select_version(p.scores, thresholds) for p in scores}
     if len(selections) == 1 and None not in selections:
         create_workflow_run(session, claim.ticket_id, selections.pop(), claim.claimed_at)
+        _save_finished_event(session, OutboxEventType.TICKET_TRIAGED, claim.ticket_id, attempt)
         return TicketStatus.TRIAGED
     modify_ticket_status(
         session,
@@ -203,6 +221,7 @@ def finish_triage(
         TicketStatus.UNMATCHED,
         claimed_at=claim.claimed_at,
     )
+    _save_finished_event(session, OutboxEventType.TICKET_UNMATCHED, claim.ticket_id, attempt)
     return TicketStatus.UNMATCHED
 
 

@@ -17,8 +17,8 @@ Rationale is in `DESIGN.md` §10.
 
 ## SQS
 
-- Tests use ElasticMQ from `docker-compose.yml` on `127.0.0.1:9324`. `tests/conftest.py` hard-sets `SQS_ENDPOINT_URL`, `TRIAGE_QUEUE_URL`, `TRIAGE_DLQ_URL` and `AWS_REGION` next to `DATABASE_URL`, so no test can reach AWS.
-- The queues aren't rolled back with the database. Tests that send or receive request the `empty_queues` fixture (`pytestmark = pytest.mark.usefixtures("empty_queues")`), which purges both queues before and after each test.
+- Tests use ElasticMQ from `docker-compose.yml` on `127.0.0.1:9324`. `tests/conftest.py` hard-sets `SQS_ENDPOINT_URL`, `TRIAGE_QUEUE_URL`, `TRIAGE_DLQ_URL`, `INTAKE_EVENTS_QUEUE_URL` and `AWS_REGION` next to `DATABASE_URL`, so no test can reach AWS.
+- The queues aren't rolled back with the database. Tests that send or receive request the `empty_queues` fixture (`pytestmark = pytest.mark.usefixtures("empty_queues")`), which purges all four queues before and after each test.
 - A test that commits for real must also delete the outbox events it wrote, or the relay tests will publish them.
 
 ## Writing tests
@@ -53,4 +53,4 @@ Rationale is in `DESIGN.md` §10.
 - One small live test per provider is marked `@pytest.mark.llm` and runs only with `pytest -m llm`. It needs the provider's API key in `.env` and costs real money, so keep it to one call with two candidates.
 - Turn tests set `anthropic_client.script` to a list of `model_response(...)`, exceptions or functions (`tests/fakes.py`). The `client` fixture always installs that fake, so no default test can reach the API.
 - Tests of the Triage service and worker use `FakeProvider` from `tests/fakes.py`, never a real adapter.
-- Worker tests pass `handle_message` or `handle_dead_letter` the `transaction` fixture from `tests/conftest.py`, which yields the test session inside `begin_nested()`, so each of the worker's commits is a savepoint and the test still rolls back.
+- Worker tests pass `handle_message`, `handle_dead_letter` or `handle_event` the `transaction` fixture from `tests/conftest.py`, which yields the test session inside `begin_nested()`, so each of the worker's commits is a savepoint and the test still rolls back.

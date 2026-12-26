@@ -6,6 +6,7 @@ os.environ["DATABASE_URL"] = "postgresql+psycopg://postgres@127.0.0.1:5433/ai_tr
 os.environ["SQS_ENDPOINT_URL"] = "http://127.0.0.1:9324"
 os.environ["TRIAGE_QUEUE_URL"] = "http://127.0.0.1:9324/000000000000/triage"
 os.environ["TRIAGE_DLQ_URL"] = "http://127.0.0.1:9324/000000000000/triage-dlq"
+os.environ["INTAKE_EVENTS_QUEUE_URL"] = "http://127.0.0.1:9324/000000000000/intake-events"
 os.environ["AWS_REGION"] = "us-east-2"
 
 from collections.abc import Iterator
@@ -23,10 +24,11 @@ from app.database import Transaction, engine, get_session
 from app.dependencies import get_anthropic_client, get_transaction
 from app.main import app
 from app.models.enums import TicketStatus
-from app.queue import TRIAGE_DLQ_URL, TRIAGE_QUEUE_URL, sqs_client
+from app.queue import sqs_client
 from tests.fakes import FakeAnthropicClient
 from tests.helpers import BUDGET, create_conversation, create_definition, create_ticket, triage
 
+QUEUES = ["triage", "triage-dlq", "intake-events", "intake-events-dlq"]
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -43,10 +45,12 @@ def migrated_database(alembic_config: Config) -> None:
 @pytest.fixture
 def empty_queues() -> Iterator[None]:
     """The queues aren't rolled back with the database, so a test starts and ends with them empty."""
-    for queue_url in (TRIAGE_QUEUE_URL, TRIAGE_DLQ_URL):
+    # By name: the app has no URL for intake-events-dlq, which nothing consumes.
+    urls = [sqs_client.get_queue_url(QueueName=name)["QueueUrl"] for name in QUEUES]
+    for queue_url in urls:
         sqs_client.purge_queue(QueueUrl=queue_url)
     yield
-    for queue_url in (TRIAGE_QUEUE_URL, TRIAGE_DLQ_URL):
+    for queue_url in urls:
         sqs_client.purge_queue(QueueUrl=queue_url)
 
 

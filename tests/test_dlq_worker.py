@@ -17,7 +17,7 @@ from app.models.orm import Ticket, WorkflowRun
 from app.models.triage import MatchResult
 from app.services.triage_service import ProviderScores, claim_ticket, finish_triage
 from app.workers.dlq import handle_dead_letter
-from tests.helpers import create_conversation, create_ticket
+from tests.helpers import create_conversation, create_ticket, finished_events
 
 WORKFLOW_DEFINITION = {
     "name": "Laptop Request",
@@ -60,6 +60,9 @@ def test_queued_ticket_is_failed(
     handle_dead_letter(dead_letter(ticket_id), transaction)
 
     assert get_status(session, ticket_id) == "FAILED"
+    assert finished_events(session, ticket_id) == [
+        ("ticket.failed", {"ticket_id": str(ticket_id), "triage_attempts": 0})
+    ]
 
 
 def test_triaging_ticket_is_failed(
@@ -113,6 +116,7 @@ def test_ticket_that_moved_on_is_left_alone(
     handle_dead_letter(dead_letter(ticket_id), transaction)
 
     assert get_status(session, ticket_id) == status
+    assert finished_events(session, ticket_id) == []
 
 
 def test_missing_ticket_is_ignored(transaction: Transaction) -> None:

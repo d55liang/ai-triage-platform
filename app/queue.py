@@ -16,6 +16,7 @@ sqs_client = boto3.client(
 
 TRIAGE_QUEUE_URL = os.environ["TRIAGE_QUEUE_URL"]
 TRIAGE_DLQ_URL = os.environ["TRIAGE_DLQ_URL"]
+INTAKE_EVENTS_QUEUE_URL = os.environ["INTAKE_EVENTS_QUEUE_URL"]
 
 
 @dataclass(frozen=True)
