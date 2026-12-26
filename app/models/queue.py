@@ -21,3 +21,25 @@ class TicketQueuedMessage(BaseModel):
         Literal[OutboxEventType.TICKET_QUEUED], Field(description="Always ticket.queued")
     ]
     payload: Annotated[TicketPayload, Field(description="The event's data: only IDs")]
+
+
+class FinishedTicketPayload(TicketPayload):
+    # Names the attempt the event is about, since a Ticket can become UNMATCHED more than once.
+    triage_attempts: Annotated[
+        int, Field(ge=0, description="The Ticket's triage_attempts when the event was written")
+    ]
+
+
+class IntakeEventMessage(BaseModel):
+    """The envelope for an event that starts an agent-initiated Turn: Triage finished a Ticket."""
+
+    event_id: Annotated[UUID, Field(description="ID of the outbox event the message came from")]
+    event_type: Annotated[
+        Literal[
+            OutboxEventType.TICKET_TRIAGED,
+            OutboxEventType.TICKET_UNMATCHED,
+            OutboxEventType.TICKET_FAILED,
+        ],
+        Field(description="How Triage finished"),
+    ]
+    payload: Annotated[FinishedTicketPayload, Field(description="Which Ticket, and which attempt")]
