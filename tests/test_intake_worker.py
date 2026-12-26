@@ -14,11 +14,13 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.database import Transaction
+from app.queue import INTAKE_EVENTS_QUEUE_URL, receive_message
 from app.services.conversation_service import TurnInProgressError
+from app.services.outbox_service import publish_pending_events
 from app.workers import intake
 from app.workers.intake import handle_event
 from tests.fakes import FakeAnthropicClient, model_response
-from tests.helpers import lease_of, set_lease, transcript
+from tests.helpers import lease_of, set_lease, state_text, transcript
 
 
 class FakeClock:
@@ -53,6 +55,30 @@ def unmatched_message(ticket_id: UUID, triage_attempts: int = 1) -> str:
             "payload": {"ticket_id": str(ticket_id), "triage_attempts": triage_attempts},
         }
     )
+
+
+@pytest.mark.usefixtures("empty_queues")
+def test_finished_ticket_reaches_the_user(
+    client: TestClient,
+    session: Session,
+    transaction: Transaction,
+    conversation_id: str,
+    awaiting_ticket: UUID,
+    anthropic_client: FakeAnthropicClient,
+) -> None:
+    """The whole path after Triage: outbox, relay, queue, worker, Message."""
+    publish_pending_events(session)
+    message = receive_message(INTAKE_EVENTS_QUEUE_URL, wait_seconds=1)
+    assert message is not None
+    anthropic_client.script = [model_response("What's your budget?")]
+
+    handle_event(message.body, anthropic_client, transaction)
+
+    assert transcript(client, conversation_id) == [("INTAKE_AGENT", "What's your budget?")]
+    assert str(awaiting_ticket) in state_text(anthropic_client)
+    # The same message delivered again.
+    handle_event(message.body, anthropic_client, transaction)
+    assert len(anthropic_client.calls) == 1
 
 
 def test_worker_waits_for_a_busy_conversation(

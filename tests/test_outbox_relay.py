@@ -1,4 +1,5 @@
 import json
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,16 +8,16 @@ from sqlalchemy.orm import Session
 
 from app.models.enums import OutboxEventType
 from app.models.orm import OutboxEvent
-from app.queue import TRIAGE_QUEUE_URL, sqs_client
+from app.queue import INTAKE_EVENTS_QUEUE_URL, TRIAGE_QUEUE_URL, sqs_client
 from app.services.outbox_service import publish_pending_events
 from tests.helpers import create_conversation, create_ticket
 
 pytestmark = pytest.mark.usefixtures("empty_queues")
 
 
-def receive_bodies() -> list[dict]:
+def receive_bodies(queue_url: str = TRIAGE_QUEUE_URL) -> list[dict]:
     response = sqs_client.receive_message(
-        QueueUrl=TRIAGE_QUEUE_URL, MaxNumberOfMessages=10, WaitTimeSeconds=1
+        QueueUrl=queue_url, MaxNumberOfMessages=10, WaitTimeSeconds=1
     )
     return [json.loads(message["Body"]) for message in response.get("Messages", [])]
 
@@ -58,3 +59,14 @@ def test_publish_sends_at_most_one_batch(client: TestClient, session: Session) -
 
     assert publish_pending_events(session) == 10
     assert publish_pending_events(session) == 1
+
+
+def test_one_batch_reaches_both_queues(session: Session, unmatched_ticket: UUID) -> None:
+    # Creating the Ticket wrote one event, and finishing its Triage another.
+    assert publish_pending_events(session) == 2
+
+    [queued] = receive_bodies()
+    [finished] = receive_bodies(INTAKE_EVENTS_QUEUE_URL)
+    assert queued["event_type"] == OutboxEventType.TICKET_QUEUED
+    assert finished["event_type"] == OutboxEventType.TICKET_UNMATCHED
+    assert finished["payload"] == {"ticket_id": str(unmatched_ticket), "triage_attempts": 1}

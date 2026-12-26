@@ -9,8 +9,8 @@ from httpx2 import Response
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.enums import TicketStatus
-from app.models.orm import Conversation
+from app.models.enums import OutboxEventType, TicketStatus
+from app.models.orm import Conversation, OutboxEvent
 from app.models.triage import MatchResult
 from app.services import ticket_service
 from app.services.triage_service import ProviderScores, claim_ticket, finish_triage
@@ -115,3 +115,14 @@ def triage(session: Session, ticket_id: UUID, *providers: dict[str, str]) -> Tic
         for i, confidences in enumerate(providers)
     ]
     return finish_triage(session, claim, scores)
+
+
+def finished_events(session: Session, ticket_id: UUID) -> list[tuple[str, dict]]:
+    """The type and payload of each event Triage wrote about a Ticket it finished."""
+    events = session.scalars(
+        select(OutboxEvent).where(
+            OutboxEvent.payload["ticket_id"].astext == str(ticket_id),
+            OutboxEvent.event_type != OutboxEventType.TICKET_QUEUED,
+        )
+    )
+    return [(event.event_type, event.payload) for event in events]

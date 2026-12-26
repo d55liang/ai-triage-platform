@@ -1,11 +1,15 @@
 """Agent-initiated Turns with a scripted model. run_event_turn is called directly, because only the
-intake worker starts one; what it did is read back over HTTP."""
+intake worker starts one; what it did is read back over HTTP.
+
+Only the live test at the end reaches the API; it's marked llm and runs only with pytest -m llm.
+"""
 
 import json
 from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from anthropic import Anthropic
 from anthropic.types import Message as ModelResponse
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -13,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Transaction
+from app.dependencies import get_anthropic_client
 from app.models.enums import MessageAuthor, OutboxEventType, TicketStatus, WorkflowRunStatus
 from app.models.orm import Message
 from app.models.queue import IntakeEventMessage
@@ -399,3 +404,20 @@ def test_no_transaction_is_open_during_a_model_call(
     run_event_turn(anthropic_client, transaction, make_event(unmatched_ticket))
 
     assert open_transactions == [False]
+
+
+@pytest.mark.llm
+def test_live_turn_asks_for_the_missing_input(
+    client: TestClient, transaction: Transaction, conversation_id: str, awaiting_ticket: UUID
+) -> None:
+    model = get_anthropic_client()
+    assert isinstance(model, Anthropic)
+
+    run_event_turn(model, transaction, make_event(awaiting_ticket, TRIAGED))
+
+    [(author, content)] = transcript(client, conversation_id)
+    assert author == "INTAKE_AGENT"
+    assert "budget" in content.lower()
+    # Nobody gave a budget, so none may be made up.
+    run = client.get(f"/api/tickets/{awaiting_ticket}/workflow-run").json()
+    assert run["inputs"] == {}
