@@ -28,6 +28,6 @@
 
 ## SQS
 
-- The queues `triage` and `triage-dlq` and the `ai-triage-sqs` policy are the CloudFormation stack `ai-triage-queues`, from `infra/triage-queues.yaml` (`cloudformation.md`). Never create or change them outside the stack.
-- The app's user has only `SendMessage`, `ReceiveMessage`, `DeleteMessage`, `GetQueueUrl` and `GetQueueAttributes` on those two queues. `ListQueues`, `PurgeQueue` and anything in IAM are denied, so look queues up by name and don't expect to purge AWS queues from tests.
+- The queues `triage`, `intake-events` and their `-dlq` queues and the `ai-triage-sqs` policy are the CloudFormation stack `ai-triage-queues`, from `infra/triage-queues.yaml` (`cloudformation.md`). Never create or change them outside the stack.
+- The app's user has only `SendMessage`, `ReceiveMessage`, `DeleteMessage`, `GetQueueUrl` and `GetQueueAttributes` on those queues, and can only inspect `intake-events-dlq`, which has no consumer. `ListQueues`, `PurgeQueue` and anything in IAM are denied, so look queues up by name and don't expect to purge AWS queues from tests.
 - The free tier is 1 million SQS requests a month. Each long-polling process makes about 130,000; don't leave extra workers polling.

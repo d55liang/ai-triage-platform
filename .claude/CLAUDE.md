@@ -25,7 +25,7 @@ This is a personal resume project. See *Collaboration mode* in [GUIDELINE.md](GU
 | Lint / format | Ruff (`pyproject.toml`) | |
 | Tests | pytest, httpx2 (`TestClient`) | |
 | CI | GitHub Actions (`.github/workflows/ci.yml`) | |
-| Queue | Amazon SQS through `boto3`, fed by a transactional outbox; queues `triage` and `triage-dlq` in `us-east-2`; ElasticMQ in Docker locally and in CI | |
+| Queue | Amazon SQS through `boto3`, fed by a transactional outbox; queues `triage`, `intake-events` and their DLQs in `us-east-2`; ElasticMQ in Docker locally and in CI | |
 | Infrastructure | AWS CloudFormation (`infra/`), deployed from CloudShell as root | |
 | Triage Providers | Anthropic API through `anthropic` and Gemini API through `google-genai` (async clients, structured outputs) | |
 
@@ -62,7 +62,7 @@ tests/
   test_workflow_definitions_api.py  Workflow Definition API tests through TestClient
   test_workflow_runs_api.py  Workflow Run tests; creation calls the service directly, since only Triage creates Runs
   test_outbox_relay.py    Relay publishing against ElasticMQ; calls the outbox service directly
-  test_queue.py           Receiving and deleting messages against ElasticMQ
+  test_queue.py           Receiving and deleting messages, and the intake-events queues, against ElasticMQ
   test_triage_service.py  Triage steps (claim, release, scoring with fake providers, finishing) called directly
   test_triage_worker.py   The worker's handling of one message, with fake providers and savepoints for its transactions
   test_dlq_worker.py      The DLQ consumer's handling of one dead letter, including a slow worker finishing late
@@ -74,7 +74,7 @@ tests/
   test_aurora.py          IAM connectivity (marked aurora, excluded by default)
   test_sqs_aws.py         The real queues' settings and the IAM policy's permissions (marked aws, excluded by default)
 docker-compose.yml        PostgreSQL 17 on 127.0.0.1:5433 and ElasticMQ on 127.0.0.1:9324, for tests
-elasticmq.conf            Local queues: triage and its DLQ, as in AWS
+elasticmq.conf            Local queues: triage, intake-events and their DLQs, as in AWS
 infra/triage-queues.yaml  CloudFormation: the AWS queues and the ai-triage-sqs IAM policy for the app's user
 .github/workflows/ci.yml  Ruff, alembic check and pytest on every PR
 ```
@@ -138,7 +138,7 @@ Run every command with the venv active (`which alembic` must point into `venv/`)
 ## Current status
 
 - **Done:** Ticket CRUD API (`/api/tickets`) persisting to Aurora through SQLAlchemy with IAM auth tokens and one session per request; Ticket cancel endpoint (see `DESIGN.md` §11); `Ticket` ORM model, Ticket Status enum, Alembic with the first migration ([ADR 0001](../docs/adr/0001-iam-auth-over-data-api.md)); Ruff lint and format setup (see `DESIGN.md` §13); pytest setup with a local PostgreSQL 17 (see `DESIGN.md` §10); GitHub Actions CI (see `DESIGN.md` §14); Workflow Definition API with immutable versions, publishing and disable/enable (`DESIGN.md` §15, [ADR 0002](../docs/adr/0002-immutable-workflow-definition-versions.md)). Workflow Runs: one per Ticket, pinned to a version, with Required Input submission and cancelling through the Ticket (`DESIGN.md` §17); executing Steps is a later milestone. Triage (`DESIGN.md` §18, [ADR 0003](../docs/adr/0003-consensus-triage.md)), in five PRs: transactional outbox and relay, removing CREATED; the Triage decision with consensus across Triage Providers; the Anthropic and Gemini Triage Providers; the triage worker and DLQ consumer; the AWS queues and their IAM policy as a CloudFormation stack, deployed in `us-east-2`.
-- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in four PRs (plan at the end of §19): Conversations and Messages; User-started Turns; agent-initiated Turns with the intake worker; the AWS queues. The first two are built; the migrations aren't applied to Aurora yet.
+- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in five PRs (plan at the end of §19): Conversations and Messages; User-started Turns; the `intake-events` queues; the agent-initiated Turn; the intake worker and its events. The first three are built and the queues are deployed; the migrations aren't applied to Aurora yet.
 - **Next:** an offline labelled evaluation set that measures each Triage Provider's accuracy.
 
 Update this section when a milestone starts or lands.
@@ -175,7 +175,7 @@ Follow the existing code. In particular:
    |---|---|---|---|
    | `aurora` | `test_aurora.py` (1) | IAM token auth and TLS to the real cluster | `.env` DB variables; wakes the cluster |
    | `llm` | `test_anthropic_provider.py`, `test_gemini_provider.py`, `test_intake_api.py` (1 each) | One live scoring call per Triage Provider; one live Turn | API keys; costs about a cent |
-   | `aws` | `test_sqs_aws.py` (4) | Real queue settings match `elasticmq.conf`; the IAM policy allows the app's calls | AWS credentials; no workers running against AWS |
+   | `aws` | `test_sqs_aws.py` (7) | Real queue settings match `elasticmq.conf`; the IAM policy allows the app's calls | AWS credentials; no workers running against AWS |
 
    All three still need Docker, because the migration fixture runs for every session.
 
