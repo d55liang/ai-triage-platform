@@ -143,8 +143,14 @@ TOOLS = {
 }
 
 
+USER_TURN_TOOLS = frozenset(TOOLS)
+# Nobody has just asked for anything, so the agent may only pass on values it already has.
+EVENT_TURN_TOOLS = frozenset({"submit_inputs"})
+
+
 def build_tools() -> list[dict[str, object]]:
-    """The tools parameter for messages.create: the same on every call."""
+    """The tools parameter for messages.create: the same on every call and in both kinds of Turn, so
+    the prompt prefix can be cached. run_tool enforces what a Turn may use."""
     return [
         {
             "name": name,
@@ -171,6 +177,7 @@ def run_tool(
     transaction: Transaction,
     conversation_id: UUID,
     turn_started_at: datetime,
+    allowed_tools: frozenset[str],
     name: str,
     tool_input: object,
 ) -> tuple[str, bool]:
@@ -181,6 +188,8 @@ def run_tool(
     tool = TOOLS.get(name)
     if tool is None:
         return f"There is no tool named {name}.", True
+    if name not in allowed_tools:
+        return f"{name} needs the User to ask for it, and they haven't written. Ask them.", True
     # Caught outside the transaction block, so a failed tool's writes are rolled back first.
     try:
         args = tool.args_model.model_validate(tool_input)

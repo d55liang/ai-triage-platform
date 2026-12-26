@@ -39,3 +39,8 @@ def fetch_latest_messages(session: Session, conversation_id: UUID, limit: int) -
         .limit(limit)
     )
     return list(reversed(session.scalars(statement).all()))
+
+
+def fetch_event_reply(session: Session, event_id: UUID) -> Message | None:
+    """The Intake Agent's reply to an outbox event; None if the event hasn't been answered."""
+    return session.scalars(select(Message).where(Message.outbox_event_id == event_id)).one_or_none()
