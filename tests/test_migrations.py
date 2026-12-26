@@ -8,6 +8,8 @@ from app.database import engine
 
 # The migration just before Tickets move into Conversations.
 BEFORE_TICKETS_MOVE = "b3f1c2a47d10"
+# The migration just before the outbox accepts events about finished Tickets.
+BEFORE_INTAKE_EVENTS = "c84e5d91a6f2"
 USERS = ["migration-user-1", "migration-user-2"]
 
 
@@ -77,3 +79,31 @@ def test_moving_tickets_into_conversations_keeps_their_data(alembic_config: Conf
                 users,
             )
             connection.execute(text("DELETE FROM conversations WHERE user_id = ANY(:users)"), users)
+
+
+def test_downgrade_removes_events_the_old_constraint_forbids(alembic_config: Config) -> None:
+    """Committed rows again, so they're removed here."""
+    events = {
+        event_type: uuid4()
+        for event_type in ("ticket.queued", "ticket.triaged", "ticket.unmatched", "ticket.failed")
+    }
+    ids = {"ids": list(events.values())}
+    remaining = text("SELECT event_type FROM outbox_events WHERE event_id = ANY(:ids)")
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO outbox_events (event_id, event_type, payload)"
+                    " VALUES (:event_id, :event_type, '{}')"
+                ),
+                [{"event_id": i, "event_type": t} for t, i in events.items()],
+            )
+
+        command.downgrade(alembic_config, BEFORE_INTAKE_EVENTS)
+
+        with engine.connect() as connection:
+            assert connection.scalars(remaining, ids).all() == ["ticket.queued"]
+    finally:
+        command.upgrade(alembic_config, "head")
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM outbox_events WHERE event_id = ANY(:ids)"), ids)

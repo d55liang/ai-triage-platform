@@ -27,6 +27,9 @@ class WorkflowRunStatus(StrEnum):
 
 class OutboxEventType(StrEnum):
     TICKET_QUEUED = "ticket.queued"
+    TICKET_TRIAGED = "ticket.triaged"
+    TICKET_UNMATCHED = "ticket.unmatched"
+    TICKET_FAILED = "ticket.failed"
 
 
 class MessageAuthor(StrEnum):

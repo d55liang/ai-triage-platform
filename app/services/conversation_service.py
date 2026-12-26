@@ -27,6 +27,14 @@ class TurnLostError(Exception):
     """
 
 
+class TurnInProgressError(ValueError):
+    """Another Turn holds the Conversation's lease.
+
+    Its own class, so the intake worker can wait for the lease without also catching the ValueErrors
+    a failed Turn raises.
+    """
+
+
 def create_conversation(session: Session, user_id: str) -> Conversation:
     return save_conversation(session, {"conversation_id": uuid4(), "user_id": user_id})
 
@@ -45,27 +53,38 @@ def get_messages(
 
 
 def _save_message(
-    session: Session, conversation_id: UUID, author: MessageAuthor, content: str
+    session: Session,
+    conversation_id: UUID,
+    author: MessageAuthor,
+    content: str,
+    outbox_event_id: UUID | None = None,
 ) -> Message:
     message = {
         "message_id": uuid4(),
         "conversation_id": conversation_id,
         "author": author,
         "content": content,
+        "outbox_event_id": outbox_event_id,
     }
     return save_message(session, message)
 
 
-def start_user_turn(session: Session, conversation_id: UUID, content: str) -> datetime:
-    """Takes the Turn lease and saves the User's Message; returns the lease's fencing token.
+def start_turn(session: Session, conversation_id: UUID) -> datetime:
+    """Takes the Turn lease; returns its fencing token.
 
-    Raises KeyError for an unknown Conversation, and ValueError if a Turn is in progress.
+    Raises KeyError for an unknown Conversation, and TurnInProgressError if the lease is held.
     """
     turn_started_at = modify_turn_lease(session, conversation_id, TURN_LEASE)
     if turn_started_at is None:
         # No row matched: past this fetch the Conversation exists, so the lease is the problem.
         fetch_conversation(session, conversation_id)
-        raise ValueError(conversation_id)
+        raise TurnInProgressError(conversation_id)
+    return turn_started_at
+
+
+def start_user_turn(session: Session, conversation_id: UUID, content: str) -> datetime:
+    """Takes the Turn lease and saves the User's Message, which a held lease leaves unsaved."""
+    turn_started_at = start_turn(session, conversation_id)
     _save_message(session, conversation_id, MessageAuthor.USER, content)
     return turn_started_at
 
@@ -76,10 +95,24 @@ def check_turn(session: Session, conversation_id: UUID, turn_started_at: datetim
         raise TurnLostError(conversation_id)
 
 
+def release_turn(session: Session, conversation_id: UUID, turn_started_at: datetime) -> None:
+    """Ends a Turn without a reply. Does nothing if the lease is no longer this Turn's."""
+    remove_turn_lease(session, conversation_id, turn_started_at)
+
+
 def finish_turn(
-    session: Session, conversation_id: UUID, turn_started_at: datetime, reply: str
+    session: Session,
+    conversation_id: UUID,
+    turn_started_at: datetime,
+    reply: str,
+    outbox_event_id: UUID | None = None,
 ) -> Message:
-    """Saves the Intake Agent's reply and releases the lease, or raises TurnLostError."""
+    """Saves the Intake Agent's reply and releases the lease, or raises TurnLostError.
+
+    outbox_event_id is the event an agent-initiated Turn answers; it's unique across Messages.
+    """
     if not remove_turn_lease(session, conversation_id, turn_started_at):
         raise TurnLostError(conversation_id)
-    return _save_message(session, conversation_id, MessageAuthor.INTAKE_AGENT, reply)
+    return _save_message(
+        session, conversation_id, MessageAuthor.INTAKE_AGENT, reply, outbox_event_id
+    )

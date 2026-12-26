@@ -44,20 +44,21 @@ app/
   models/orm.py           SQLAlchemy table models
   models/enums.py         StrEnums shared by API and table models (TicketStatus, UnmatchedReason, MessageAuthor, OutboxEventType, RequiredInputType)
   models/triage.py        What a Triage Provider receives and returns (Candidate, MatchResult)
-  models/queue.py         Queue message envelopes as consumers validate them (TicketQueuedMessage)
+  models/queue.py         Queue message envelopes as consumers validate them (TicketQueuedMessage, IntakeEventMessage)
   routers/                HTTP layer: validation, status codes, error mapping
-  services/               Business logic: IDs, defaults, orchestration. A Turn is intake_service.py (the loop), intake_tools.py (tools and their checks) and intake_prompt.py (prompt, state and messages; pure)
+  services/               Business logic: IDs, defaults, orchestration. A Turn is intake_service.py (User-started and agent-initiated Turns, and their loop), intake_tools.py (tools and their checks) and intake_prompt.py (prompt, state and messages; pure)
   repositories/           Persistence: SQL and row mapping
   providers/              TriageProvider Protocol; triage_prompt.py: the shared prompt, score schema and parser; one adapter per SDK (anthropic_provider.py, gemini_provider.py); factory.py: build_providers() from TRIAGE_PROVIDERS
   workers/relay.py        Outbox relay process: publishes unpublished outbox events to SQS
   workers/triage.py       Triage worker process: claims, scores and finishes one queued Ticket per message
   workers/dlq.py          DLQ consumer process: moves each Ticket whose retries are used up to FAILED
 tests/
-  conftest.py             Forces the local DATABASE_URL and ElasticMQ; migration, client, empty_queues and transaction fixtures
+  conftest.py             Forces the local DATABASE_URL and ElasticMQ; migration, client, empty_queues, transaction and finished-Ticket fixtures
   fakes.py                FakeProvider for Triage; FakeAnthropicClient, which replays a scripted model for Turns
-  helpers.py              Set-up shared across test files (create_conversation, create_ticket)
+  helpers.py              Set-up and reading shared across test files (create_ticket, triage, transcript, leases)
   test_conversations_api.py  Conversation and Message reading tests; Messages are saved directly
   test_intake_api.py      User-started Turns through the API with a scripted model; one live Turn marked llm
+  test_intake_events.py   Agent-initiated Turns with a scripted model; calls run_event_turn directly
   test_tickets_api.py     Ticket API tests through TestClient
   test_workflow_definitions_api.py  Workflow Definition API tests through TestClient
   test_workflow_runs_api.py  Workflow Run tests; creation calls the service directly, since only Triage creates Runs
@@ -70,7 +71,7 @@ tests/
   test_anthropic_provider.py  The Anthropic adapter's request and answer handling; one live call marked llm
   test_gemini_provider.py  The Gemini adapter's config and answer handling; one live call marked llm
   test_provider_factory.py  Building providers from TRIAGE_PROVIDERS; no API calls
-  test_migrations.py      Downgrade and upgrade round trip; moving Tickets into Conversations with committed rows
+  test_migrations.py      Downgrade and upgrade round trip; moving Tickets into Conversations and removing newer event types, with committed rows
   test_aurora.py          IAM connectivity (marked aurora, excluded by default)
   test_sqs_aws.py         The real queues' settings and the IAM policy's permissions (marked aws, excluded by default)
 docker-compose.yml        PostgreSQL 17 on 127.0.0.1:5433 and ElasticMQ on 127.0.0.1:9324, for tests
@@ -138,7 +139,7 @@ Run every command with the venv active (`which alembic` must point into `venv/`)
 ## Current status
 
 - **Done:** Ticket CRUD API (`/api/tickets`) persisting to Aurora through SQLAlchemy with IAM auth tokens and one session per request; Ticket cancel endpoint (see `DESIGN.md` §11); `Ticket` ORM model, Ticket Status enum, Alembic with the first migration ([ADR 0001](../docs/adr/0001-iam-auth-over-data-api.md)); Ruff lint and format setup (see `DESIGN.md` §13); pytest setup with a local PostgreSQL 17 (see `DESIGN.md` §10); GitHub Actions CI (see `DESIGN.md` §14); Workflow Definition API with immutable versions, publishing and disable/enable (`DESIGN.md` §15, [ADR 0002](../docs/adr/0002-immutable-workflow-definition-versions.md)). Workflow Runs: one per Ticket, pinned to a version, with Required Input submission and cancelling through the Ticket (`DESIGN.md` §17); executing Steps is a later milestone. Triage (`DESIGN.md` §18, [ADR 0003](../docs/adr/0003-consensus-triage.md)), in five PRs: transactional outbox and relay, removing CREATED; the Triage decision with consensus across Triage Providers; the Anthropic and Gemini Triage Providers; the triage worker and DLQ consumer; the AWS queues and their IAM policy as a CloudFormation stack, deployed in `us-east-2`.
-- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in five PRs (plan at the end of §19): Conversations and Messages; User-started Turns; the `intake-events` queues; the agent-initiated Turn; the intake worker and its events. The first three are built and the queues are deployed; the migrations aren't applied to Aurora yet.
+- **In progress:** Conversation and the Intake Agent (`DESIGN.md` §19, [ADR 0004](../docs/adr/0004-inject-state-not-tool-transcripts.md)), including the Turn that collects Required Inputs (§16), in five PRs (plan at the end of §19): Conversations and Messages; User-started Turns; the `intake-events` queues; the agent-initiated Turn; the intake worker and its events. The first four are built and the queues are deployed; the migrations aren't applied to Aurora yet.
 - **Next:** an offline labelled evaluation set that measures each Triage Provider's accuracy.
 
 Update this section when a milestone starts or lands.
