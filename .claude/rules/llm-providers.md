@@ -17,9 +17,9 @@ The sections up to *Models* cover Triage Providers; rationale is in `DESIGN.md` 
 
 ## Requests
 
-- Every provider sends the shared `SYSTEM_PROMPT`, `build_user_message` and `build_score_schema` from `app/providers/triage_prompt.py`. Change the prompt there, never in one adapter, so scores stay comparable.
+- Every provider sends the shared `SYSTEM_PROMPT`, `build_user_message` and `build_score_schema` from `app/providers/triage_prompt.py`. Change the prompt there, so scores stay comparable. The one exception is `GEMINI_SYSTEM_PROMPT` in `gemini_provider.py`, which adds a rule against guessing; add another only when the evaluation set shows that one model needs it. After a change to the prompt, a model or its settings, start a new `python -m evals.run --split dev` and compare its report with the last one (`DESIGN.md` §20).
 - Structured output with the per-request schema, never free text parsed by hand. Anthropic: `output_config={"format": {"type": "json_schema", "schema": ...}}` on `messages.create`. Gemini: `response_mime_type="application/json"` and `response_json_schema=...` on `GenerateContentConfig`. The schema has no `minimum`/`maximum`, which Anthropic doesn't support; `MatchResult` checks the range.
-- No `temperature`, `top_p` or `top_k`. Anthropic API version `2026-10-21` (SDK 2.x) rejects them, and Gemini 3.5 Flash-Lite ignores them. Tune reasoning instead: `output_config.effort="low"` on Anthropic, `ThinkingConfig(thinking_level=MINIMAL)` on Gemini, both set explicitly.
+- No `temperature`, `top_p` or `top_k`. Anthropic API version `2026-10-21` (SDK 2.x) rejects them, and Gemini 3.5 Flash-Lite ignores them. Tune reasoning instead: `output_config.effort="medium"` on Anthropic, `ThinkingConfig(thinking_level=MINIMAL)` on Gemini, both set explicitly.
 - Gemini: `automatic_continuation=False`, so one call is one billed request inside the deadline.
 - Thinking tokens count against `max_tokens` (Gemini: `max_output_tokens`); leave headroom, since hitting the limit fails the attempt.
 - Never send a Confidence Threshold to a provider. Thresholds are compared in code.

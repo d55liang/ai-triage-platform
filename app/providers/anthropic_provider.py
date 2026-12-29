@@ -11,21 +11,21 @@ from app.providers.triage_prompt import (
 
 MODEL = "claude-haiku-5-5"
 # The JSON is ~50 tokens per candidate, but thinking tokens count against the same limit, and
-# hitting it fails the whole attempt.
-MAX_TOKENS = 2048
+# hitting it fails the whole attempt. Room for 25 candidates (~1,250 tokens) plus thinking.
+MAX_TOKENS = 4096
 
 
 def build_request(request: str, candidates: list[Candidate]) -> dict[str, object]:
     """The keyword arguments for messages.create."""
-    # No temperature: API version 2026-10-21 rejects sampling parameters. Low effort keeps
-    # adaptive thinking short for a classification task without turning it off.
+    # No temperature: API version 2026-10-21 rejects sampling parameters. Medium effort is
+    # the model's default, set explicitly so a default change can't alter scoring.
     return {
         "model": MODEL,
         "max_tokens": MAX_TOKENS,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": build_user_message(request, candidates)}],
         "output_config": {
-            "effort": "low",
+            "effort": "medium",
             "format": {"type": "json_schema", "schema": build_score_schema(candidates)},
         },
     }

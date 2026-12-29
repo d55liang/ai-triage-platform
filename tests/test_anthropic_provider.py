@@ -59,7 +59,7 @@ def test_request_sends_the_shared_prompt_and_schema() -> None:
         {"role": "user", "content": build_user_message(REQUEST, CANDIDATES)}
     ]
     assert request["output_config"] == {
-        "effort": "low",
+        "effort": "medium",
         "format": {"type": "json_schema", "schema": build_score_schema(CANDIDATES)},
     }
 
