@@ -1,0 +1,252 @@
+[
+  {
+    "key": "laptop_replacement",
+    "name": "Laptop replacement",
+    "description": "Provide a different laptop to a current employee because theirs is too old, too slow for their job or beyond repair. Not for fixing a laptop the person is keeping, for new hires, or for a lost or stolen laptop.",
+    "sample_requests": [
+      "Order me a new laptop, mine is six years old",
+      "My laptop can't be repaired, I need another one"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "laptop_repair",
+    "name": "Laptop repair",
+    "description": "Diagnose and fix a fault or damage in a company laptop that the person is keeping, such as a cracked screen, a failing battery or random crashes. Not for providing a different laptop.",
+    "sample_requests": [
+      "My laptop keeps crashing, can someone fix it?",
+      "The keys on my laptop are stuck"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "peripherals",
+    "name": "Monitors and accessories",
+    "description": "Supply equipment used with a laptop, such as monitors, stands, keyboards, mice, headsets, docks and chargers, including swapping a faulty one. Not for laptops or phones themselves, or for furniture.",
+    "sample_requests": [
+      "I'd like a second monitor",
+      "My headset stopped working, can I get another?"
+    ],
+    "confidence_threshold": "0.75"
+  },
+  {
+    "key": "software_access",
+    "name": "Software access",
+    "description": "Give a current employee an account, licence or permissions in an application or shared folder the company already uses. Not for buying software the company doesn't have, for shared mailboxes, or for someone locked out of an account they already have.",
+    "sample_requests": [
+      "Give me access to our Jira",
+      "I need edit rights on the finance folder"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "software_purchase",
+    "name": "Software purchase",
+    "description": "Evaluate and buy an application or subscription the company doesn't have yet, including getting the spending approved. Not for access to applications the company already uses, or for paying a bill that has arrived.",
+    "sample_requests": [
+      "Can we buy Miro for the design team?",
+      "I want to subscribe to a tool we don't have"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "password_reset",
+    "name": "Password reset and account unlock",
+    "description": "Restore sign-in to a work account the person already has: a forgotten or expired password, a lockout, or a new phone for two-factor codes. Not for new accounts or permissions, and not when someone else may have used the account.",
+    "sample_requests": [
+      "I forgot my password",
+      "My account is locked"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "security_incident",
+    "name": "Security incident",
+    "description": "Contain and investigate a possible security problem: a suspicious email, a lost or stolen laptop or phone, malware, or an account someone else may have used. Applies even if the person also needs the device or account back. Not for lost building badges or company cards.",
+    "sample_requests": [
+      "I clicked a link in a strange email",
+      "Someone stole my work phone"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "network_access",
+    "name": "VPN and Wi-Fi problems",
+    "description": "Set up or fix a connection to the company network: VPN, office Wi-Fi or slow office internet. Not for a rejected or expired password, or for access to one application.",
+    "sample_requests": [
+      "The VPN keeps dropping",
+      "I can't get on the office Wi-Fi"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "shared_mailbox",
+    "name": "Shared mailboxes and mailing lists",
+    "description": "Create or change a mailbox, group address or mailing list used by several people, including who can read it, send from it or receive it. Not for a person's own email account.",
+    "sample_requests": [
+      "Create a shared inbox for the support team",
+      "Add me to the all-staff mailing list"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "mobile_phone",
+    "name": "Company mobile phone",
+    "description": "Provide, fix or change a company mobile phone, SIM card or mobile plan, including roaming. Not for a lost or stolen phone, or for two-factor sign-in codes.",
+    "sample_requests": [
+      "I need a work phone",
+      "Turn on roaming for my company phone"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "onboarding",
+    "name": "New hire setup",
+    "description": "Prepare everything for a person who is about to join the company, as one package: accounts, laptop, desk and badge. Not for current employees.",
+    "sample_requests": [
+      "We have a new engineer starting on Monday",
+      "Get everything ready for our new hire"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "offboarding",
+    "name": "Employee offboarding",
+    "description": "Close a person's accounts and collect their equipment because they are leaving the company. Not for someone changing teams or going on leave.",
+    "sample_requests": [
+      "Tom's last day is Friday, shut off his accounts",
+      "An employee in my team has resigned"
+    ],
+    "confidence_threshold": "0.90"
+  },
+  {
+    "key": "leave_request",
+    "name": "Leave and absence",
+    "description": "Request, change, cancel or record time away from work, such as holiday, sickness, parental leave or a sabbatical, and answer questions about remaining days. Not for people leaving the company.",
+    "sample_requests": [
+      "I'd like to take Friday off",
+      "How much holiday do I have left?"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "payslip_query",
+    "name": "Pay and payslip questions",
+    "description": "Explain or correct a person's salary payment or payslip, send a copy of a payslip, or change the bank account their salary is paid into. Not for expense claims, or for changing benefits.",
+    "sample_requests": [
+      "Why is my pay lower this month?",
+      "I can't find my last payslip"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "benefits_change",
+    "name": "Benefits",
+    "description": "Explain, join, change or leave an employee benefit, such as health insurance, dental cover, the pension or the gym membership. Not for questions about a payslip.",
+    "sample_requests": [
+      "I want to join the pension plan",
+      "Add my daughter to my health insurance"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "employment_letter",
+    "name": "Employment letter",
+    "description": "Write an official letter confirming that someone works or worked here, for example their job title, dates or salary, for a landlord, bank or embassy. Not for copies of payslips.",
+    "sample_requests": [
+      "I need a letter for my landlord saying I work here",
+      "Can HR confirm my salary in writing?"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "expense_claim",
+    "name": "Expense claim",
+    "description": "Pay a person back for something they already bought for work with their own money. Not for bills sent to the company, or for spending that hasn't happened yet.",
+    "sample_requests": [
+      "I paid for a client lunch, how do I get it back?",
+      "Reimburse my train ticket"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "supplier_invoice",
+    "name": "Supplier invoice",
+    "description": "Pay, check or correct a bill that a supplier has sent to the company. Not for money an employee spent, or for approving an order before it's placed.",
+    "sample_requests": [
+      "A supplier sent us an invoice",
+      "When will this vendor's invoice be paid?"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "company_card",
+    "name": "Company card",
+    "description": "Issue, change, unblock or block a company payment card, including a lost card, an expired card or a new spending limit. Not for claiming back private spending.",
+    "sample_requests": [
+      "I need a company credit card",
+      "I lost my company card"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "purchase_order",
+    "name": "Purchase order",
+    "description": "Approve and raise an order for goods or services before the company buys them, such as furniture, printing, catering or consultants. Not for software or laptop equipment, and not for bills that have arrived or money already spent.",
+    "sample_requests": [
+      "I need a PO for a consultant",
+      "Get approval to order new chairs for the team"
+    ],
+    "confidence_threshold": "0.85"
+  },
+  {
+    "key": "office_maintenance",
+    "name": "Office maintenance",
+    "description": "Fix or adjust something in the office building: lighting, heating, plumbing, doors, locks or furniture. Not for IT equipment, for badges, or for buying new furniture.",
+    "sample_requests": [
+      "The lights in the kitchen are out",
+      "My office chair is broken"
+    ],
+    "confidence_threshold": "0.75"
+  },
+  {
+    "key": "room_booking",
+    "name": "Meeting room booking",
+    "description": "Book, change or cancel a meeting room in the office. Not for a permanent desk, or for venues outside the office.",
+    "sample_requests": [
+      "Book a room for tomorrow at 2",
+      "Cancel my meeting room on Friday"
+    ],
+    "confidence_threshold": "0.75"
+  },
+  {
+    "key": "desk_move",
+    "name": "Desk move",
+    "description": "Change where a person or team sits in the office, including moving their things. Not for new hires, for broken furniture, or for meeting rooms.",
+    "sample_requests": [
+      "I'd like to sit closer to my team",
+      "Move us to the third floor"
+    ],
+    "confidence_threshold": "0.75"
+  },
+  {
+    "key": "building_access",
+    "name": "Building access",
+    "description": "Issue, replace or change a badge or key for the office building or a room in it, including lost or stolen badges, out-of-hours entry and visitor passes. Not for access to software, for jammed locks, or for parking.",
+    "sample_requests": [
+      "I lost my badge",
+      "I need to get into the office on Saturday"
+    ],
+    "confidence_threshold": "0.80"
+  },
+  {
+    "key": "parking_permit",
+    "name": "Parking",
+    "description": "Give, change or cancel permission to park a car or bike at the office, including number plates, charging spaces and visitors' vehicles. Not for entry to the building.",
+    "sample_requests": [
+      "I need a parking space",
+      "Change the number plate on my parking permit"
+    ],
+    "confidence_threshold": "0.75"
+  }
+]
