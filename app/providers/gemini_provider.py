@@ -11,16 +11,24 @@ from app.providers.triage_prompt import (
 
 MODEL = "gemini-3.5-flash-lite"
 # Same limit as Claude: thinking tokens count against it, and hitting it fails the attempt.
-MAX_OUTPUT_TOKENS = 2048
+MAX_OUTPUT_TOKENS = 4096
+
+# Only for Gemini: on the evaluation set it scored vague requests' likeliest workflow 0.85 or more.
+# Claude doesn't, and a stricter shared prompt could make it miss clear requests.
+GEMINI_SYSTEM_PROMPT = f"""{SYSTEM_PROMPT}
+- Being the closest candidate isn't enough. Before scoring a candidate 0.50 or more, check that \
+the request itself says what it is about: which item, document, payment or problem. If it doesn't, \
+and another reading would lead to a different workflow or to none, score below 0.50. Missing \
+details that wouldn't change the workflow don't matter."""
 
 
 def build_config(candidates: list[Candidate]) -> types.GenerateContentConfig:
     """The config for generate_content."""
     # No temperature: Gemini 3.5 Flash-Lite ignores sampling parameters. Minimal thinking is the
-    # current default, set explicitly so a default change can't alter scoring.
+    # default, set so that a change of default can't alter scores; more didn't improve them.
     # automatic_continuation off: one score call is one billed request inside the deadline.
     return types.GenerateContentConfig(
-        system_instruction=SYSTEM_PROMPT,
+        system_instruction=GEMINI_SYSTEM_PROMPT,
         response_mime_type="application/json",
         response_json_schema=build_score_schema(candidates),
         thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),

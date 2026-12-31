@@ -168,6 +168,17 @@ ruff format --check .
 DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5433/ai_triage_test alembic check
 ```
 
+## Evaluate Triage
+
+`evals/` holds an evaluation set for Triage: 320 labelled requests against a catalogue of 25 workflows, with confusable pairs, out-of-scope and ambiguous requests, and prompt injections. It measures precision and recall for each Triage Provider alone and for the consensus. On the 160 held-out `test` cases, run once, consensus scored **99.1% precision and 98.2% recall** (`DESIGN.md` §20).
+
+```bash
+python -m evals.run --split dev --repeats 1              # calls the LLMs: 160 cases × each provider
+python -m evals.report evals/results/<file>.jsonl        # metrics from the saved scores; free to repeat
+```
+
+It needs `TRIAGE_PROVIDERS` and the providers' API keys, and a database setting (`DATABASE_URL` or the Aurora ones) because it imports the app, but it never connects to the database. Calls to each provider start at least 4 seconds apart (`--interval`), so this takes 10 minutes or more, and 30 with the default three repeats. If a provider hits its quota, finish the run later with `python -m evals.run --resume <file>`. Tune on `dev`, and run `--split test` only for the number you report.
+
 ## API
 
 | Method | Path | Description |

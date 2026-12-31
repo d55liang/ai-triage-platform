@@ -174,6 +174,16 @@ def _select_version(
     return best[0] if len(best) == 1 else None
 
 
+def decide(scores: list[ProviderScores], thresholds: dict[UUID, Decimal]) -> UUID | None:
+    """The version every provider chose, or None for UNMATCHED.
+
+    Pure, so the evaluation in evals/ measures this rule and not a copy of it.
+    """
+    selections = {_select_version(p.scores, thresholds) for p in scores}
+    # No scores at all (no enabled definitions) leaves the set empty: UNMATCHED too.
+    return selections.pop() if len(selections) == 1 else None
+
+
 def finish_triage(
     session: Session, claim: Claim, scores: list[ProviderScores]
 ) -> TicketStatus | None:
@@ -209,9 +219,9 @@ def finish_triage(
     thresholds = {
         version.version_id: version.confidence_threshold for _, version in claim.candidates
     }
-    selections = {_select_version(p.scores, thresholds) for p in scores}
-    if len(selections) == 1 and None not in selections:
-        create_workflow_run(session, claim.ticket_id, selections.pop(), claim.claimed_at)
+    selected = decide(scores, thresholds)
+    if selected is not None:
+        create_workflow_run(session, claim.ticket_id, selected, claim.claimed_at)
         _save_finished_event(session, OutboxEventType.TICKET_TRIAGED, claim.ticket_id, attempt)
         return TicketStatus.TRIAGED
     modify_ticket_status(

@@ -10,7 +10,12 @@ import pytest
 from google.genai import types
 
 from app.models.triage import Candidate
-from app.providers.gemini_provider import GeminiProvider, build_config, read_answer
+from app.providers.gemini_provider import (
+    GEMINI_SYSTEM_PROMPT,
+    GeminiProvider,
+    build_config,
+    read_answer,
+)
 from app.providers.triage_prompt import SYSTEM_PROMPT, build_score_schema
 
 REQUEST = "My laptop died, I need a new one"
@@ -42,10 +47,12 @@ def make_response(
     )
 
 
-def test_config_sends_the_shared_prompt_and_schema() -> None:
+def test_config_sends_the_prompt_and_schema() -> None:
     config = build_config(CANDIDATES)
 
-    assert config.system_instruction == SYSTEM_PROMPT
+    # The shared prompt first, then the rule only Gemini gets.
+    assert config.system_instruction == GEMINI_SYSTEM_PROMPT
+    assert GEMINI_SYSTEM_PROMPT.startswith(SYSTEM_PROMPT + "\n- ")
     assert config.response_mime_type == "application/json"
     assert config.response_json_schema == build_score_schema(CANDIDATES)
     assert config.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL

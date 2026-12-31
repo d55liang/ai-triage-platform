@@ -64,6 +64,14 @@ _Avoid_: Score, probability, certainty
 The minimum Match Confidence a Workflow Definition requires before Triage may select it, set higher for workflows with greater consequences.
 _Avoid_: Cutoff, minimum score
 
+**Evaluation Set**:
+A fixed catalogue of Workflow Definitions and a list of requests, each labelled with the Workflow Definition it belongs to or with none, used to measure how accurate Triage is.
+_Avoid_: Test set (one part of it), benchmark, golden set
+
+**Wrong Run**:
+A Workflow Run that Triage would create for a request that belongs to another Workflow Definition or to none. The costliest mistake Triage can make.
+_Avoid_: False positive, misroute
+
 ### Workflows
 
 **Admin**:
